@@ -5,6 +5,7 @@ FROM ubuntu:26.04
 ARG USERNAME
 ARG USER_UID=1000
 ARG USER_GID=1000
+ARG USER_HOME=/home/$USERNAME
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -30,15 +31,16 @@ RUN <<EOF
   set -eux
   test -n "$USERNAME"
   if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi
+  mkdir -p "$(dirname "$USER_HOME")"
   groupadd --gid "$USER_GID" "$USERNAME"
-  useradd --create-home --uid "$USER_UID" --gid "$USER_GID" --shell /usr/bin/zsh "$USERNAME"
+  useradd --create-home --home-dir "$USER_HOME" --uid "$USER_UID" --gid "$USER_GID" --shell /usr/bin/zsh "$USERNAME"
   echo "$USERNAME ALL=(ALL) NOPASSWD:ALL" >"/etc/sudoers.d/$USERNAME"
   chmod 440 "/etc/sudoers.d/$USERNAME"
   mkdir -p /opt/dotfiles /opt/mise /opt/rust
   chown "$USERNAME:$USERNAME" /opt/dotfiles /opt/mise /opt/rust
 EOF
 
-ENV DEV_HOME=/home/$USERNAME
+ENV USER_HOME=$USER_HOME
 
 # Keep tool installs outside the home directory, so that a home volume does not hide them
 ENV MISE_DATA_DIR=/opt/mise
@@ -48,7 +50,7 @@ ENV CARGO_HOME=/opt/rust/cargo
 ENV PATH=/opt/mise/shims:/opt/dotfiles/bin:$PATH
 
 USER $USERNAME
-WORKDIR /home/$USERNAME
+WORKDIR $USER_HOME
 
 # Install the plugin packages, one plugin per step, so that a change to one plugin does not repeat the other installs
 # Each step gets only the files that it uses, so that changes to other files do not repeat it.
@@ -71,14 +73,14 @@ RUN XDG_CACHE_HOME=/tmp/build-cache XDG_DATA_HOME=/tmp/build-data \
 COPY --chown=$USERNAME:$USERNAME . /opt/dotfiles
 
 # Keep caches in ~/.cache, which the container platform can back with an ephemeral volume
-ENV XDG_CACHE_HOME=/home/$USERNAME/.cache
-ENV npm_config_cache=/home/$USERNAME/.cache/npm
-ENV GOMODCACHE=/home/$USERNAME/.cache/go-mod
-ENV BUN_INSTALL_CACHE_DIR=/home/$USERNAME/.cache/bun
-ENV NX_CACHE_DIRECTORY=/home/$USERNAME/.cache/nx
-ENV MBX_CACHE_DIR=/home/$USERNAME/.cache/mbx
+ENV XDG_CACHE_HOME=$USER_HOME/.cache
+ENV npm_config_cache=$USER_HOME/.cache/npm
+ENV GOMODCACHE=$USER_HOME/.cache/go-mod
+ENV BUN_INSTALL_CACHE_DIR=$USER_HOME/.cache/bun
+ENV NX_CACHE_DIRECTORY=$USER_HOME/.cache/nx
+ENV MBX_CACHE_DIR=$USER_HOME/.cache/mbx
 # The pnpm store stays on the home volume, next to the projects, so that pnpm can hard-link packages
-ENV PNPM_CONFIG_STORE_DIR=/home/$USERNAME/.local/share/pnpm/store
+ENV PNPM_CONFIG_STORE_DIR=$USER_HOME/.local/share/pnpm/store
 
 LABEL devcontainer.metadata="[{\"remoteUser\":\"$USERNAME\",\"postStartCommand\":\"/opt/dotfiles/container/entrypoint --setup-only\"}]"
 

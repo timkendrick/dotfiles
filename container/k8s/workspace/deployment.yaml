@@ -1,0 +1,114 @@
+# Dev container, with a BuildKit sidecar for image builds
+# The overlay adds the home directory volume mounts, the node selector and the registry addresses.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dev
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      # Resolve names with at least one dot (e.g. mise.jdx.dev) as absolute names first.
+      # With the Kubernetes default of ndots:5, the resolver first appends the search domains that the
+      # pod inherits from the node, and a wildcard record in such a domain can capture external names.
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      initContainers:
+        # Volumes start out owned by root: give the home and cache directories to the image user
+        - name: prepare-volumes
+          image: dev
+          securityContext:
+            runAsUser: 0
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              owner="$(stat -c %u:%g /opt/dotfiles)"
+              chown "$owner" "$USER_HOME" "$XDG_CACHE_HOME"
+              chmod 755 "$USER_HOME"
+      containers:
+        - name: dev
+          image: dev
+          env:
+            - name: DEV_BUILDKIT_ADDR
+              value: tcp://127.0.0.1:1234
+            - name: BUILDX_BUILDER
+              value: dev
+            - name: DOTFILES_ENV_MOUNT_DIR
+              value: /run/secrets/env
+            - name: DOTFILES_PLUGIN_MOUNT_DIR
+              value: /run/secrets/plugins
+          ports:
+            - name: ssh
+              containerPort: 2222
+          readinessProbe:
+            tcpSocket:
+              port: ssh
+          volumeMounts:
+            - name: ssh-authorized-keys
+              mountPath: /run/secrets/dev-ssh
+              readOnly: true
+            - name: dev-env
+              mountPath: /run/secrets/env/dev-env
+              readOnly: true
+            - name: dev-plugins
+              mountPath: /run/secrets/plugins
+              readOnly: true
+        - name: buildkitd
+          image: moby/buildkit:v0.34.2
+          args:
+            - --addr
+            - tcp://127.0.0.1:1234
+            - --config
+            - /etc/buildkit/buildkitd.toml
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: buildkitd-config
+              mountPath: /etc/buildkit
+              readOnly: true
+            - name: buildkit-state
+              mountPath: /var/lib/buildkit
+      volumes:
+        - name: home
+          persistentVolumeClaim:
+            claimName: dev-home
+        # Caches live on volumes that the cluster creates and deletes together with the pod
+        - name: cache
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 100Gi
+        - name: buildkit-state
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 100Gi
+        - name: buildkitd-config
+          configMap:
+            name: dev-buildkitd
+        - name: ssh-authorized-keys
+          secret:
+            secretName: dev-ssh
+            optional: true
+        - name: dev-env
+          secret:
+            secretName: dev-env
+            optional: true
+        - name: dev-plugins
+          secret:
+            secretName: dev-plugins
+            optional: true

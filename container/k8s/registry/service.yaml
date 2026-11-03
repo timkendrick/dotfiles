@@ -1,0 +1,10 @@
+# In-cluster address of the registry, which pods use to push images
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+spec:
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000

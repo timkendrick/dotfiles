@@ -1,0 +1,11 @@
+# Persistent home directory of the dev container
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dev-home
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi

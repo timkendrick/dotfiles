@@ -1,0 +1,4 @@
+# Files that only build or deploy the image, and that the image does not need
+container/Dockerfile
+container/Dockerfile.dockerignore
+container/k8s

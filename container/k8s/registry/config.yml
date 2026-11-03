@@ -1,0 +1,18 @@
+# Registry configuration
+# The configuration has no blob descriptor cache: after garbage collection, a cache in the registry
+# process reports deleted layers as present, and pushes then skip the upload of those layers.
+version: 0.1
+log:
+  level: info
+storage:
+  delete:
+    enabled: true
+  filesystem:
+    rootdirectory: /var/lib/registry
+http:
+  addr: :5000
+health:
+  storagedriver:
+    enabled: true
+    interval: 10s
+    threshold: 3
