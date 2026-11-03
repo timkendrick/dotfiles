@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DOTFILES_PATH="$(realpath "$(dirname "$(realpath "$0")")/..")"
+SSHD_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dev/sshd"
+SSHD_PORT="${DEV_SSHD_PORT:-2222}"
+SSH_AUTHORIZED_KEYS_SOURCE="/run/secrets/dev-ssh/authorized_keys"
+BUILDX_BUILDER_NAME="${BUILDX_BUILDER:-dev}"
+
+# Environment variables that sshd sets for each session itself, or that describe this process
+SSHD_EXCLUDED_ENV_NAMES=(HOME LOGNAME OLDPWD PWD SHELL SHLVL TERM USER _)
+
+usage() {
+  local command_name
+  command_name="$(basename "$0")"
+  cat <<EOF
+Usage: $command_name [--setup-only]
+
+Start the dev container:
+  - Register the dotfiles configuration in the home directory (scripts/install --config --force)
+  - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
+  - Run an SSH server in the foreground on port $SSHD_PORT (DEV_SSHD_PORT)
+
+The SSH server accepts the public keys in ~/.ssh/authorized_keys and in
+$SSH_AUTHORIZED_KEYS_SOURCE (if present).
+SSH sessions receive the environment variables of this process.
+
+Options:
+  --setup-only  Register the configuration and the builder, then exit without starting the SSH server
+  -h, --help    Show this help message and exit
+EOF
+}
+
+log() {
+  echo "[$(basename "$0")] $*" >&2
+}
+
+register_buildx_builder() {
+  if [[ -z "${DEV_BUILDKIT_ADDR:-}" ]]; then
+    return
+  fi
+  if docker buildx inspect "$BUILDX_BUILDER_NAME" >/dev/null 2>&1; then
+    log "Using docker buildx builder $BUILDX_BUILDER_NAME"
+    return
+  fi
+  log "Registering docker buildx builder $BUILDX_BUILDER_NAME at $DEV_BUILDKIT_ADDR"
+  docker buildx create --name "$BUILDX_BUILDER_NAME" --driver remote "$DEV_BUILDKIT_ADDR" >/dev/null
+}
+
+# Print an sshd_config SetEnv line with the environment variables of this process
+# sshd uses only the first SetEnv line, so all variables must be on one line.
+# Variables whose names or values sshd_config cannot represent are skipped.
+print_sshd_setenv_line() {
+  local entry name value line="SetEnv"
+  while IFS= read -r -d '' entry; do
+    name="${entry%%=*}"
+    value="${entry#*=}"
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    [[ " ${SSHD_EXCLUDED_ENV_NAMES[*]} " == *" $name "* ]] && continue
+    [[ "$value" == *$'\n'* || "$value" == *'"'* ]] && continue
+    line+=" \"$name=$value\""
+  done < <(env -0)
+  echo "$line"
+}
+
+configure_sshd() {
+  mkdir -p "$SSHD_STATE_DIR"
+  chmod 700 "$SSHD_STATE_DIR"
+  # Keep the host key on the home volume, so that the host identity survives a restart
+  if [[ ! -f "$SSHD_STATE_DIR/ssh_host_ed25519_key" ]]; then
+    log "Generating SSH host key"
+    ssh-keygen -q -t ed25519 -N '' -f "$SSHD_STATE_DIR/ssh_host_ed25519_key"
+  fi
+  if [[ -f "$SSH_AUTHORIZED_KEYS_SOURCE" ]]; then
+    install -m 600 "$SSH_AUTHORIZED_KEYS_SOURCE" "$SSHD_STATE_DIR/authorized_keys"
+  else
+    rm -f "$SSHD_STATE_DIR/authorized_keys"
+  fi
+  {
+    echo "Port $SSHD_PORT"
+    echo "HostKey $SSHD_STATE_DIR/ssh_host_ed25519_key"
+    echo "PidFile none"
+    echo "UsePAM no"
+    echo "AllowUsers $(id -un)"
+    echo "PubkeyAuthentication yes"
+    echo "PasswordAuthentication no"
+    echo "KbdInteractiveAuthentication no"
+    echo "AuthorizedKeysFile .ssh/authorized_keys $SSHD_STATE_DIR/authorized_keys"
+    echo "AllowTcpForwarding yes"
+    echo "AllowStreamLocalForwarding yes"
+    echo "PrintMotd no"
+    echo "Subsystem sftp internal-sftp"
+    print_sshd_setenv_line
+  } >"$SSHD_STATE_DIR/sshd_config"
+  chmod 600 "$SSHD_STATE_DIR/sshd_config"
+}
+
+# Parse command-line arguments
+setup_only=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --setup-only) setup_only=true; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) log "Unknown argument: $1"; usage >&2; exit 1 ;;
+  esac
+done
+
+"$DOTFILES_PATH/scripts/install" --config --force
+register_buildx_builder
+
+if [[ "$setup_only" == true ]]; then
+  exit 0
+fi
+
+configure_sshd
+log "Starting SSH server on port $SSHD_PORT"
+exec /usr/sbin/sshd -D -e -f "$SSHD_STATE_DIR/sshd_config"

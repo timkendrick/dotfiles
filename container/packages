@@ -1,0 +1,45 @@
+# Ubuntu packages for the dev container image
+# Blank lines and lines starting with # are ignored.
+
+# System tools that macOS provides by default
+bash
+bzip2
+ca-certificates
+curl
+file
+git
+gnupg
+gzip
+less
+locales
+lsof
+openssh-client
+perl
+procps
+rsync
+sudo
+tar
+unzip
+vim
+xz-utils
+zsh
+zstd
+
+# Compilers and headers for tools that build from source (cargo, nvim-treesitter, Mason)
+build-essential
+libssl-dev
+pkg-config
+
+# ICU libraries for the .NET runtime
+libicu78
+
+# Terminal descriptions, including Ghostty
+ncurses-term
+
+# Container runtime: init process, SSH server, and the netcat used by the SSH proxy
+netcat-openbsd
+openssh-server
+tini
+
+# Repository configuration for the mise apt package
+extrepo
