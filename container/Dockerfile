@@ -47,7 +47,8 @@ ENV MISE_DATA_DIR=/opt/mise
 ENV MISE_CONFIG_DIR=/opt/dotfiles/config/mise
 ENV RUSTUP_HOME=/opt/rust/rustup
 ENV CARGO_HOME=/opt/rust/cargo
-ENV PATH=/opt/mise/shims:/opt/dotfiles/bin:$PATH
+# Host integration hooks (e.g. pbcopy / pbpaste) are installed at container/bin
+ENV PATH=/opt/mise/shims:/opt/dotfiles/container/bin:/opt/dotfiles/bin:$PATH
 
 USER $USERNAME
 WORKDIR $USER_HOME

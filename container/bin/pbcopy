@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Write the contents of stdin to the exported clipboard socket
+# SSH forwards the socket to the clipboard proxy server (see bin/dev).
+set -euo pipefail
+
+socket="/tmp/dev-clipboard-copy.sock"
+if [[ ! -S "$socket" ]]; then
+  echo "pbcopy: $socket not found: connect with SSH from macOS to forward the clipboard" >&2
+  exit 1
+fi
+exec socat -u - "UNIX-CONNECT:$socket"

@@ -88,6 +88,8 @@ configure_sshd() {
     echo "AuthorizedKeysFile .ssh/authorized_keys $SSHD_STATE_DIR/authorized_keys"
     echo "AllowTcpForwarding yes"
     echo "AllowStreamLocalForwarding yes"
+    # Replace any forwarded sockets (e.g. shared clipboard) left behind by prior connections
+    echo "StreamLocalBindUnlink yes"
     echo "PrintMotd no"
     echo "Subsystem sftp internal-sftp"
     print_sshd_setenv_line

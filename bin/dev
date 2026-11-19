@@ -21,6 +21,10 @@ REGISTRY_CONFIG_PATH="/etc/distribution/config.yml"
 SSHD_PORT=2222
 PART_OF_LABEL="app.kubernetes.io/part-of=dev"
 NODE_HOSTNAME_LABEL="kubernetes.io/hostname"
+# Local directory of the sockets that serve the macOS clipboard to the dev container over SSH
+CLIPBOARD_DIR="$HOME/.cache/dev/clipboard"
+# Paths of the forwarded clipboard sockets in the dev container (container/bin/pbcopy and container/bin/pbpaste use them)
+CLIPBOARD_REMOTE_PREFIX="/tmp/dev-clipboard"
 
 usage() {
   local command_name
@@ -112,6 +116,8 @@ $SETTINGS_CONFIGMAP ConfigMap, so later commands only need --kubeconfig, --conte
 
 "start" registers the SSH host <namespace>.<context>.k8s with ssh-hosts. Connect with:
   ssh <namespace>.<context>.k8s
+On macOS, the SSH connection also forwards the clipboard: pbcopy and pbpaste in the dev container
+use the local clipboard (requires socat locally).
 
 Inside the dev container, push images to \$DEV_REGISTRY_PUSH and refer to them in pod specs as
 \$DEV_REGISTRY_PULL (for example \$DEV_REGISTRY_PULL/app:1.0).
@@ -718,10 +724,19 @@ register_ssh_host() {
   proxy_command+=" --context $(shell_quote "$context_name") --namespace $(shell_quote "$namespace")"
   # ssh expands % tokens in ProxyCommand
   proxy_command="${proxy_command//%/%%}"
+  local clipboard_options=()
+  if [[ "$(uname)" == Darwin ]]; then
+    local kind
+    for kind in copy paste; do
+      clipboard_options+=(--option "RemoteForward=$CLIPBOARD_REMOTE_PREFIX-$kind.sock $CLIPBOARD_DIR/$kind.sock")
+    done
+    clipboard_options+=(--option StreamLocalBindUnlink=yes --option ExitOnForwardFailure=no)
+  fi
   "$DOTFILES_PATH/bin/ssh-hosts" add "$alias" \
     --proxy-command "$proxy_command" \
     --user "$(setting username)" \
-    --option ServerAliveInterval=30
+    --option ServerAliveInterval=30 \
+    ${clipboard_options[@]+"${clipboard_options[@]}"}
 }
 
 # Apply all manifests and wait for the dev container
@@ -835,7 +850,30 @@ cmd_logs() {
   exec kubectl ${kube_args[@]+"${kube_args[@]}"} --namespace "$namespace" "${args[@]}"
 }
 
+# Serve the macOS clipboard on the Unix sockets that SSH forwards into the dev container
+# Each socket runs pbcopy or pbpaste per connection. The servers keep running after SSH exits, and
+# later connections reuse them.
+start_clipboard_servers() {
+  [[ "$(uname)" == Darwin ]] || return 0
+  command -v socat >/dev/null || return 0
+  mkdir -p "$CLIPBOARD_DIR"
+  chmod 700 "$CLIPBOARD_DIR"
+  local kind pid_file
+  for kind in copy paste; do
+    pid_file="$CLIPBOARD_DIR/$kind.pid"
+    if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+      continue
+    fi
+    # Detach from stdin and stdout, which carry the SSH connection
+    LANG="${LANG:-en_US.UTF-8}" nohup socat \
+      "UNIX-LISTEN:$CLIPBOARD_DIR/$kind.sock,fork,unlink-early,mode=600" \
+      "EXEC:/usr/bin/pb$kind" </dev/null >/dev/null 2>&1 &
+    echo $! >"$pid_file"
+  done
+}
+
 cmd_proxy() {
+  start_clipboard_servers
   exec "${DEV_KUBECTL:-kubectl}" ${kube_args[@]+"${kube_args[@]}"} --namespace "$namespace" exec --stdin deployment/dev --container dev -- \
     nc localhost "$SSHD_PORT"
 }
