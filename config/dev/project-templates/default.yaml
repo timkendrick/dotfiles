@@ -1,6 +1,6 @@
 # Template for "dev project create --template"
-# dev replaces ${PROJECT_NAME} with the project name, and ${PROJECT_DIR} with the path of the project
-# root in the project container.
+# The project config keeps ${PROJECT_NAME} and ${PROJECT_DIR}. In env values, dev replaces them with the
+# project name and the path of the project root when it starts the project container.
 project:
   env:
     DOTFILES_GIT_CONFIG_USER_NAME: "Tim Kendrick"

@@ -13,7 +13,7 @@ seed_remote() {
 }
 
 # Create a project root with an untracked tool directory
-project_root() {
+make_project_root() {
   mkdir -p root/.pnpm-store
   echo store >root/.pnpm-store/x
   root_endpoint="$(local_endpoint "$PWD/root")"
@@ -22,7 +22,7 @@ project_root() {
 test_root_clone_git_into_non_empty_root() {
   setup_vcs
   seed_remote
-  project_root
+  make_project_root
   endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url" 2>/dev/null
   assert_eq a "$(cat root/a)"
   assert_eq store "$(cat root/.pnpm-store/x)"
@@ -33,7 +33,7 @@ test_root_clone_git_into_non_empty_root() {
 test_root_clone_jj_into_non_empty_root() {
   setup_vcs
   seed_remote
-  project_root
+  make_project_root
   echo '/.pnpm-store/' >exclude
   endpoint_exec "$root_endpoint" clone "$PWD/root" . jj "$remote_url" 2>/dev/null
   cat exclude >>root/.git/info/exclude
@@ -45,7 +45,7 @@ test_root_clone_jj_into_non_empty_root() {
 test_root_clone_refuses_clashes() {
   setup_vcs
   seed_remote
-  project_root
+  make_project_root
   echo mine >root/a
   assert_status 1 endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url"
   assert_eq mine "$(cat root/a)"
@@ -57,7 +57,7 @@ test_root_restore_clones_into_non_empty_root() {
   seed_remote
   git clone --quiet "$remote_url" source 2>/dev/null
   adapter git manifest source "$remote_url" >manifest
-  project_root
+  make_project_root
   local changed
   changed="$(printf ".%s%s%s" "$US" "$(cat manifest)" "$RS" \
     | endpoint_exec --stdin "$root_endpoint" restore "$PWD/root" . git "$remote_url" 2>/dev/null | show_records)"
@@ -68,7 +68,7 @@ test_root_restore_clones_into_non_empty_root() {
 test_root_remove_git_with_nested_worktree() {
   setup_vcs
   seed_remote
-  project_root
+  make_project_root
   endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url" 2>/dev/null
   printf '/.pnpm-store/\n/feat/\n' >>root/.git/info/exclude
   git -C root worktree add --quiet --detach feat
@@ -81,7 +81,7 @@ notes.md" "$(ls -A root)"
 test_root_remove_jj_with_nested_workspace() {
   setup_vcs
   seed_remote
-  project_root
+  make_project_root
   endpoint_exec "$root_endpoint" clone "$PWD/root" . jj "$remote_url" 2>/dev/null
   printf '/.pnpm-store/\n/feat/\n' >>root/.git/info/exclude
   (cd root && jj workspace add --quiet feat) 2>/dev/null

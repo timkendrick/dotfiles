@@ -213,12 +213,8 @@ cmd_project_create() {
   local project_yaml="$DEFAULT_PROJECT_YAML" files=""
   if [[ -n "$opt_template" ]]; then
     [[ -f "$opt_template" ]] || die "template not found: $opt_template"
-    local user template
-    user="$(setting username)"
-    user="${user:-$(dns_label "$(whoami)")}"
-    # shellcheck disable=SC2016
-    template="$(PROJECT_NAME="$name" PROJECT_DIR="/Users/$user/projects/$name" \
-      envsubst '${PROJECT_NAME} ${PROJECT_DIR}' <"$opt_template")"
+    local template
+    template="$(cat "$opt_template")"
     local unknown
     unknown="$(yq '. // {} | keys | .[] | select(. != "project" and . != "files")' <<<"$template")" \
       || die "$opt_template is not valid YAML"

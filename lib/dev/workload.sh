@@ -141,6 +141,7 @@ project_pod_spec() {
     --argjson secrets "$(project_env_secrets "$name" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')" \
     '
     def expand_home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
+    def expand_placeholders: split("${PROJECT_DIR}") | join($root) | split("${PROJECT_NAME}") | join($name);
     ($variant == "workspace") as $workspace
     | ($secrets | to_entries | map({index: .key, secret: .value})) as $env_secrets
     | .nodeSelector = {($node_label): $node}
@@ -163,7 +164,7 @@ project_pod_spec() {
         {name: "DEV_PROJECT", value: $name},
         {name: "DEV_PROJECT_ROOT", value: $root}
       ]
-      + (($definition.env // {}) | to_entries | map({name: .key, value: (.value | expand_home)}))
+      + (($definition.env // {}) | to_entries | map({name: .key, value: (.value | expand_placeholders | expand_home)}))
     | .containers[0].volumeMounts += [{name: "project", mountPath: $root}]
       + ($env_secrets | map({name: "env-\(.index)", mountPath: ($env_mount_dir + "/" + .secret), readOnly: true}))
     | .volumes |= map(
