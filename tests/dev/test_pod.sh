@@ -104,3 +104,20 @@ jj" "$(endpoint_exec "$endpoint" detect "$PWD/root" both)"
   assert_eq empty "$(endpoint_exec "$endpoint" path-state "$PWD/root" empty)"
   assert_eq nonempty "$(endpoint_exec "$endpoint" path-state "$PWD/root" plain)"
 }
+
+test_pod_lost_files() {
+  mkdir -p home/.config/tool home/projects/grfn home/.local/state/zsh
+  touch -t 202001010000 home/image-file
+  touch -t 202101010000 marker
+  echo new >home/new-file
+  echo config >home/.config/tool/config
+  ln -s new-file home/new-link
+  echo note >home/projects/grfn/note
+  echo history >home/.local/state/zsh/history
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/home")"
+  assert_eq "$PWD/home/.config/tool/config
+$PWD/home/new-file
+$PWD/home/new-link" "$(endpoint_exec "$endpoint" lost-files "$PWD/home" "$PWD/marker" \
+    "$PWD/home/projects" "$PWD/home/.local/state/zsh" | LC_ALL=C sort)"
+}
