@@ -236,6 +236,14 @@ cmd_project_backup_create() {
   write_backup_archive "$archive_dir" "$path" manifest.json project.yaml files.rules secret.json ssh-identity.json ssh-authorized-keys.json manifests files
 }
 
+# Refuse a restore under another name than the project name in the backup
+check_restore_name() {
+  local name="$1"
+  local backup_name="$2"
+  [[ "$name" != "$backup_name" ]] || return 0
+  add_refusal rename "the backup is of project $backup_name: $name shares its SSH identity and its project secret"
+}
+
 cmd_project_backup_restore() {
   local name="$1"
   local path="$2"
@@ -264,6 +272,7 @@ cmd_project_backup_restore() {
   source_size="$(jq --raw-output '.storage' "$archive_dir/manifest.json")"
   cp "$archive_dir/manifests" "$work_dir/manifests"
 
+  check_restore_name "$name" "$(jq --raw-output '.project' "$archive_dir/manifest.json")"
   check_project_target "$name"
   check_refusals restore
   if project_exists "$name"; then
