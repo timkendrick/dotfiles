@@ -109,7 +109,8 @@ Project commands:
   project checkout remove <project> <path> [--keep-files]
   project checkout list <project>
   project status <project> [--side <side>]
-                             Report whether a handoff from this replica would succeed
+                             Report whether a handoff from this replica would succeed, and the
+                             files of a running project container that a restart loses
   project diff <project> --left <side> --right <side> [--config-strategy <s>] [--files-strategy <s>]
                              Print the plan of a project merge
   project merge <project> --left <side> --right <side> [--config-strategy <s>] [--files-strategy <s>]
@@ -122,7 +123,6 @@ Project commands:
                                Override refusals of the named kinds (handoff, backup)
 
 State commands:
-  state status [<project>]   List the files of a running project container that a restart loses
   state diff --left <side> --right <side>
                              Print the plan of a state merge
   state merge --left <side> --right <side>
@@ -416,7 +416,6 @@ case "$command_key" in
   "project handoff") expect_args 1 1; cmd_project_handoff "${args[0]}" ;;
   "project backup create") expect_args 1 2; cmd_project_backup_create "${args[@]}" ;;
   "project backup restore") expect_args 2 2; cmd_project_backup_restore "${args[@]}" ;;
-  "state status") expect_args 0 1; cmd_state_status ${args[@]+"${args[@]}"} ;;
   "state diff") expect_args 0 0; cmd_state_merge diff ;;
   "state merge") expect_args 0 0; cmd_state_merge merge ;;
   "state handoff") expect_args 0 0; cmd_state_handoff ;;

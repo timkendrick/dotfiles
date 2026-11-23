@@ -29,6 +29,8 @@ ENV_MOUNT_DIR="/run/secrets/env"
 DEFAULT_REGISTRY_PORT=5000
 REGISTRY_CONFIG_PATH="/etc/distribution/config.yml"
 SSHD_PORT=2222
+# Written by the container entrypoint after the setup. Newer files in the home directory are lost on restart.
+SETUP_COMPLETE_MARKER="/tmp/dev-setup-complete"
 PART_OF_LABEL="app.kubernetes.io/part-of=dev"
 NODE_HOSTNAME_LABEL="kubernetes.io/hostname"
 # Local directory of the sockets that serve the macOS clipboard to the dev container over SSH

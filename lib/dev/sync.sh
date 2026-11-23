@@ -82,6 +82,45 @@ report_external_workspaces() {
 # status
 # ---------------------------------------------------------------------------
 
+# Print the files in the home directory of a running project container that a restart loses
+# These are the files that changed after the container setup, outside the volumes.
+report_lost_files() {
+  local name="$1"
+  local home endpoint
+  home="$(user_home)"
+  endpoint="$(pod_endpoint "deployment/$(project_resource "$name")" dev "$home")"
+  local excluded=("$home/projects" "$home/.cache") dir
+  for dir in $(persisted_state_dirs); do
+    excluded+=("$home/.local/state/$dir")
+  done
+  local files
+  files="$(endpoint_exec "$endpoint" lost-files "$home" "$SETUP_COMPLETE_MARKER" "${excluded[@]}")" \
+    || die "cannot list the files of the project container of $name"
+  [[ -n "$files" ]] || return 0
+  echo "files that a stop or restart loses (relative to $home)"
+  printf '%s\n' "$files" | LC_ALL=C awk -v home="$home/" '
+    {
+      path = substr($0, length(home) + 1)
+      depth = split(path, components, "/")
+      if (depth == 1) {
+        key = path
+      } else {
+        key = ""
+        for (i = 1; i < depth && i <= 3; i++) key = key components[i] "/"
+      }
+      if (!(key in count)) order[++keys] = key
+      count[key]++
+      first[key] = path
+    }
+    END {
+      for (i = 1; i <= keys; i++) {
+        if (count[order[i]] > 1) printf "  %-44s %d files\n", order[i], count[order[i]]
+        else printf "  %s\n", first[order[i]]
+      }
+    }
+  '
+}
+
 cmd_project_status() {
   local name="$1"
   [[ -z "$opt_side" ]] || select_side "$opt_side"
@@ -93,6 +132,7 @@ cmd_project_status() {
   files="$(project_config_key "$name" files)"
   if project_running "$name"; then
     echo "container: running (a handoff requires a stopped container)"
+    report_lost_files "$name"
   else
     echo "container: stopped"
   fi

@@ -111,7 +111,7 @@ _dev() {
         plugins) commands=(sync list reset) ;;
         backup) commands=(create restore) ;;
         project) commands=(create list show edit delete start stop restart shell port-forward logs proxy hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
-        state) commands=(status diff merge handoff) ;;
+        state) commands=(diff merge handoff) ;;
       esac
       if (( ${#commands} )); then
         _describe 'subcommand' commands
@@ -126,7 +126,6 @@ _dev() {
         "project ssh-authorized-key") _values subcommand add remove list; return ;;
         "project hook") _values hook sync; return ;;
         "project "(show|edit|delete|start|stop|restart|shell|port-forward|logs|proxy|status|diff|merge|handoff)) _dev_projects; return ;;
-        "state status") _dev_projects; return ;;
         "plugins sync"|"env import"|"backup restore") _files; return ;;
       esac
       ;;

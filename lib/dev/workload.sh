@@ -269,6 +269,16 @@ deployed_projects() {
     --output "jsonpath={range .items[*]}{.metadata.labels.dev\.project}{\"\\n\"}{end}"
 }
 
+# Print the names of the running projects, one per line
+running_projects() {
+  local name
+  for name in $(deployed_projects); do
+    if project_running "$name"; then
+      echo "$name"
+    fi
+  done
+}
+
 regenerate_all_project_deployments() {
   local name
   for name in $(deployed_projects); do
