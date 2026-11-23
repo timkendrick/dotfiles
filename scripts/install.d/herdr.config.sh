@@ -1,5 +1,4 @@
-# Link the herdr configuration
-
+# Link herdr configuration
 link_config_dir --depth 0 "$DOTFILES_PATH/config/herdr" "$HOME/.config/herdr"
 
 # Install the herdr integrations that report agent state, and update outdated ones
