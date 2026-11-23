@@ -1,47 +1,45 @@
 # shellcheck shell=bash
 # Environment variable secrets
 
-# Print the JSON data of a secret, or an empty object if the secret does not exist
-secret_data() {
-  kube get secret "$1" --output json 2>/dev/null | jq '.data // {}' || echo '{}'
-}
-
-# Replace the data of a secret with the given base64-encoded JSON object, creating the secret if needed
-write_secret_data() {
-  local secret="$1"
-  local data="$2"
-  local existing
-  if existing="$(kube get secret "$secret" --output json 2>/dev/null)"; then
-    jq --argjson data "$data" '.data = $data | .metadata.labels["app.kubernetes.io/part-of"] = "dev"' <<<"$existing" | kube replace --filename - >/dev/null
+# Write the data of the managed secret
+write_env_secret() {
+  if [[ -n "$opt_project" ]]; then
+    write_secret_data "$opt_secret" "$1" "$PROJECT_LABEL=$opt_project"
   else
-    jq --null-input --arg name "$secret" --argjson data "$data" \
-      '{apiVersion: "v1", kind: "Secret", type: "Opaque", metadata: {name: $name, labels: {"app.kubernetes.io/part-of": "dev"}}, data: $data}' \
-      | kube create --filename - >/dev/null
+    write_secret_data "$opt_secret" "$1"
   fi
 }
 
-base64_encode() {
-  base64 | tr -d '\n'
+# Print the keys of a secret
+print_secret_keys() {
+  local secret="$1"
+  local note="${2:-}"
+  if ! resource_exists secret "$secret"; then
+    echo "$secret$note: (secret does not exist)"
+    return
+  fi
+  local keys
+  keys="$(secret_data "$secret" | jq --raw-output 'keys[]')"
+  if [[ -z "$keys" ]]; then
+    echo "$secret$note: (no keys)"
+  else
+    echo "$secret$note ($(printf '%s\n' "$keys" | grep -c .) keys):"
+    printf '%s\n' "$keys" | sed 's/^/  /'
+  fi
 }
 
 cmd_env_list() {
-  local secret
-  local keys
-  for secret in "$DEFAULT_ENV_SECRET" $(mounted_env_secrets); do
-    if resource_exists secret "$secret"; then
-      keys=($(secret_data "$secret" | jq --raw-output 'keys[]'))
-      if [[ ${#keys[@]} -eq 0 ]]; then
-        echo "$secret: (no keys)"
-      else
-        echo "$secret (${#keys[@]} keys):"
-        printf '  %s\n' "${keys[@]}"
-      fi
-    else
-      echo "$secret: (secret does not exist)"
-    fi
+  local secrets secret
+  if [[ -n "$opt_project" ]]; then
+    secrets="$(project_env_secrets "$opt_project")"
+  else
+    secrets="$(printf '%s\n' "$DEFAULT_ENV_SECRET" $(mounted_env_secrets))"
+  fi
+  for secret in $secrets; do
+    print_secret_keys "$secret"
   done
-  if [[ " $DEFAULT_ENV_SECRET $(mounted_env_secrets) " != *" $opt_secret "* ]]; then
-    echo "$opt_secret (not mounted): $(secret_data "$opt_secret" | jq --raw-output 'keys | join(" ")')"
+  if ! printf '%s\n' "$secrets" | grep -qxF "$opt_secret"; then
+    print_secret_keys "$opt_secret" " (not mounted)"
   fi
 }
 
@@ -65,7 +63,7 @@ cmd_env_set() {
   fi
   local data
   data="$(secret_data "$opt_secret" | ENCODED="$(printf '%s' "$value" | base64_encode)" jq --arg key "$key" '.[$key] = env.ENCODED')"
-  write_secret_data "$opt_secret" "$data"
+  write_env_secret "$data"
   log "Set $key in $opt_secret"
 }
 
@@ -75,7 +73,7 @@ cmd_env_unset() {
   for key in "$@"; do
     data="$(jq --arg key "$key" 'del(.[$key])' <<<"$data")"
   done
-  write_secret_data "$opt_secret" "$data"
+  write_env_secret "$data"
   log "Removed $* from $opt_secret"
 }
 
@@ -105,7 +103,7 @@ cmd_env_import() {
       data="$(ENCODED="$(printf '%s' "$value" | base64_encode)" jq --arg key "$key" '.[$key] = env.ENCODED' <<<"$data")"
     done < <(read_env_file "$file")
   done
-  write_secret_data "$opt_secret" "$data"
+  write_env_secret "$data"
   local keys=($seen)
   log "Imported ${#keys[@]} values into $opt_secret:"
   for key in "${keys[@]}"; do
@@ -114,9 +112,7 @@ cmd_env_import() {
 }
 
 cmd_env_edit() {
-  work_dir="$(mktemp -d)"
-  trap 'rm -rf "$work_dir"' EXIT
-  chmod 700 "$work_dir"
+  ensure_work_dir
   local data key value
   data="$(secret_data "$opt_secret")"
   for key in $(jq --raw-output 'keys[]' <<<"$data"); do
@@ -135,18 +131,8 @@ cmd_env_edit() {
     is_valid_env_name "$key" || die "invalid environment variable name: $key"
     edited="$(ENCODED="$(printf '%s' "$value" | base64_encode)" jq --arg key "$key" '.[$key] = env.ENCODED' <<<"$edited")"
   done <"$work_dir/edited"
-  write_secret_data "$opt_secret" "$edited"
+  write_env_secret "$edited"
   log "Updated $opt_secret"
-}
-
-# Re-apply the dev container manifests, if the dev container exists
-reapply_dev_container() {
-  if resource_exists deployment dev; then
-    resolve_placement
-    apply_dev_container
-  else
-    log "The change takes effect on the next \"dev start\""
-  fi
 }
 
 cmd_env_mount() {
@@ -160,7 +146,7 @@ cmd_env_mount() {
   set_setting env-secrets "$(echo "$(mounted_env_secrets) $secret" | xargs)"
   save_settings
   log "Mounted $secret at $ENV_MOUNT_DIR/$secret"
-  reapply_dev_container
+  regenerate_all_project_deployments
 }
 
 cmd_env_unmount() {
@@ -176,23 +162,30 @@ cmd_env_unmount() {
   set_setting env-secrets "$(echo "$remaining" | xargs)"
   save_settings
   log "Unmounted $secret"
-  reapply_dev_container
+  regenerate_all_project_deployments
 }
 
+# Usage: cmd_env <action> [<argument>...]
 cmd_env() {
-  [[ ${#positionals[@]} -ge 1 ]] || { usage >&2; exit 1; }
-  local action="${positionals[0]}"
-  local args=("${positionals[@]:1}")
+  local action="$1"
+  shift
+  if [[ -n "$opt_project" ]]; then
+    [[ "$action" != mount && "$action" != unmount ]] \
+      || die "env $action does not accept --project: add the secret to the secrets of the project config instead"
+    require_project "$opt_project"
+    opt_secret="$(project_secret "$opt_project")"
+  fi
+  opt_secret="${opt_secret:-$DEFAULT_ENV_SECRET}"
   case "$action" in
-    list) [[ ${#args[@]} -eq 0 ]] || { usage >&2; exit 1; }; cmd_env_list ;;
-    get) [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 1; }; cmd_env_get "${args[0]}" ;;
-    set) [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 1; }; cmd_env_set "${args[0]}" ;;
-    unset) [[ ${#args[@]} -ge 1 ]] || { usage >&2; exit 1; }; cmd_env_unset "${args[@]}" ;;
-    import) [[ ${#args[@]} -ge 1 ]] || { usage >&2; exit 1; }; cmd_env_import "${args[@]}" ;;
-    edit) [[ ${#args[@]} -eq 0 ]] || { usage >&2; exit 1; }; cmd_env_edit ;;
-    mount) [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 1; }; cmd_env_mount "${args[0]}" ;;
-    unmount) [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 1; }; cmd_env_unmount "${args[0]}" ;;
-    *) log "Unknown env subcommand: $action"; usage >&2; exit 1 ;;
+    list) expect_args 0 0; cmd_env_list ;;
+    get) expect_args 1 1; cmd_env_get "$1" ;;
+    set) expect_args 1 1; cmd_env_set "$1" ;;
+    unset) expect_args 1; cmd_env_unset "$@" ;;
+    import) expect_args 1; cmd_env_import "$@" ;;
+    edit) expect_args 0 0; cmd_env_edit ;;
+    mount) expect_args 1 1; cmd_env_mount "$1" ;;
+    unmount) expect_args 1 1; cmd_env_unmount "$1" ;;
+    *) usage_error "Unknown env subcommand: $action" ;;
   esac
 }
 

@@ -1,0 +1,16 @@
+# Template for "dev project create --template"
+# dev replaces ${PROJECT_NAME} with the project name, and ${PROJECT_DIR} with the path of the project
+# root in the project container.
+project:
+  env:
+    DOTFILES_GIT_CONFIG_USER_NAME: "Tim Kendrick"
+    DOTFILES_GIT_CONFIG_USER_EMAIL: "timkendrick@gmail.com"
+    # Scope nvim sessions to the project directory
+    NVIM_SESSION_DIR: ${PROJECT_DIR}/.nvim/sessions
+    # Scope agent sessions to the project directory
+    PI_CODING_AGENT_SESSION_DIR: ${PROJECT_DIR}/.pi/agent/sessions
+  checkouts: []
+files: |
+  .pi/agent/sessions/** left-else-right
+  .nvim/sessions/**     left-else-right
+  .pnpm-store/**        exclude

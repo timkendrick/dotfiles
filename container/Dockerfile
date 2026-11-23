@@ -36,8 +36,8 @@ RUN <<EOF
   useradd --create-home --home-dir "$USER_HOME" --uid "$USER_UID" --gid "$USER_GID" --shell /usr/bin/zsh "$USERNAME"
   echo "$USERNAME ALL=(ALL) NOPASSWD:ALL" >"/etc/sudoers.d/$USERNAME"
   chmod 440 "/etc/sudoers.d/$USERNAME"
-  mkdir -p /opt/dotfiles /opt/mise /opt/rust
-  chown "$USERNAME:$USERNAME" /opt/dotfiles /opt/mise /opt/rust
+  mkdir -p /opt/dotfiles /opt/mise /opt/rust /opt/dev-sshd
+  chown "$USERNAME:$USERNAME" /opt/dotfiles /opt/mise /opt/rust /opt/dev-sshd
 EOF
 
 ENV USER_HOME=$USER_HOME
@@ -52,6 +52,9 @@ ENV PATH=/opt/mise/shims:/opt/dotfiles/container/bin:/opt/dotfiles/bin:$PATH
 
 USER $USERNAME
 WORKDIR $USER_HOME
+
+# Create the parents of the project and state volume mounts, so that they belong to the user
+RUN mkdir -p "$USER_HOME/projects" "$USER_HOME/.local/state"
 
 # Install the plugin packages, one plugin per step, so that a change to one plugin does not repeat the other installs
 # Each step gets only the files that it uses, so that changes to other files do not repeat it.
@@ -80,8 +83,6 @@ ENV GOMODCACHE=$USER_HOME/.cache/go-mod
 ENV BUN_INSTALL_CACHE_DIR=$USER_HOME/.cache/bun
 ENV NX_CACHE_DIRECTORY=$USER_HOME/.cache/nx
 ENV MBX_CACHE_DIR=$USER_HOME/.cache/mbx
-# The pnpm store stays on the home volume, next to the projects, so that pnpm can hard-link packages
-ENV PNPM_CONFIG_STORE_DIR=$USER_HOME/.local/share/pnpm/store
 
 LABEL devcontainer.metadata="[{\"remoteUser\":\"$USERNAME\",\"postStartCommand\":\"/opt/dotfiles/container/entrypoint --setup-only\"}]"
 

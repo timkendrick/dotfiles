@@ -3,8 +3,15 @@ set -euo pipefail
 
 DOTFILES_PATH="$(realpath "$(dirname "$(realpath "$0")")/..")"
 SSHD_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dev/sshd"
+# Per-container sshd files, outside the home directory and outside the state volume
+SSHD_RUN_DIR="/opt/dev-sshd"
 SSHD_PORT="${DEV_SSHD_PORT:-2222}"
-SSH_AUTHORIZED_KEYS_SOURCE="/run/secrets/dev-ssh/authorized_keys"
+SSH_AUTHORIZED_KEYS_SOURCE="/run/secrets/dev-ssh-authorized-keys/authorized_keys"
+SSH_IDENTITY_SOURCE="/run/secrets/dev-ssh-identity/id"
+SSH_IDENTITY_DIR="/tmp/dev-ssh-identity"
+SSH_IDENTITY_CONFIG="$HOME/.ssh/config.d/00-dev-ssh-identity.conf"
+# Written after the setup. Files in the home directory that are newer than the marker are lost on restart.
+SETUP_MARKER="/tmp/dev-setup-complete"
 BUILDX_BUILDER_NAME="${BUILDX_BUILDER:-dev}"
 
 # Environment variables that sshd sets for each session itself, or that describe this process
@@ -19,8 +26,11 @@ Usage: $command_name [--setup-only]
 Start the dev container:
   - Register the dotfiles configuration in the home directory (scripts/install --config --force)
   - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
+  - Register the SSH key in $SSH_IDENTITY_SOURCE (if present) for outbound SSH connections
+  - Write the marker file $SETUP_MARKER
   - Run an SSH server in the foreground on port $SSHD_PORT (DEV_SSHD_PORT)
 
+The SSH server keeps its host key in $SSHD_STATE_DIR, and its config in $SSHD_RUN_DIR.
 The SSH server accepts the public keys in ~/.ssh/authorized_keys and in
 $SSH_AUTHORIZED_KEYS_SOURCE (if present).
 SSH sessions receive the environment variables of this process.
@@ -63,18 +73,33 @@ print_sshd_setenv_line() {
   echo "$line"
 }
 
+# Copy the outbound SSH key to a private file, and add it as an IdentityFile for all hosts
+# The secret volume files belong to root, so ssh cannot read them directly.
+register_ssh_identity() {
+  if [[ ! -f "$SSH_IDENTITY_SOURCE" ]]; then
+    rm -f "$SSH_IDENTITY_CONFIG"
+    return
+  fi
+  log "Registering the SSH identity"
+  mkdir -p "$SSH_IDENTITY_DIR" "$(dirname "$SSH_IDENTITY_CONFIG")"
+  chmod 700 "$SSH_IDENTITY_DIR"
+  install -m 600 "$SSH_IDENTITY_SOURCE" "$SSH_IDENTITY_DIR/id"
+  echo "IdentityFile $SSH_IDENTITY_DIR/id" >"$SSH_IDENTITY_CONFIG"
+  chmod 600 "$SSH_IDENTITY_CONFIG"
+}
+
 configure_sshd() {
-  mkdir -p "$SSHD_STATE_DIR"
-  chmod 700 "$SSHD_STATE_DIR"
-  # Keep the host key on the home volume, so that the host identity survives a restart
+  mkdir -p "$SSHD_STATE_DIR" "$SSHD_RUN_DIR"
+  chmod 700 "$SSHD_STATE_DIR" "$SSHD_RUN_DIR"
+  # Keep the host key on the state volume, so that the host identity survives a restart
   if [[ ! -f "$SSHD_STATE_DIR/ssh_host_ed25519_key" ]]; then
     log "Generating SSH host key"
     ssh-keygen -q -t ed25519 -N '' -f "$SSHD_STATE_DIR/ssh_host_ed25519_key"
   fi
   if [[ -f "$SSH_AUTHORIZED_KEYS_SOURCE" ]]; then
-    install -m 600 "$SSH_AUTHORIZED_KEYS_SOURCE" "$SSHD_STATE_DIR/authorized_keys"
+    install -m 600 "$SSH_AUTHORIZED_KEYS_SOURCE" "$SSHD_RUN_DIR/authorized_keys"
   else
-    rm -f "$SSHD_STATE_DIR/authorized_keys"
+    rm -f "$SSHD_RUN_DIR/authorized_keys"
   fi
   {
     echo "Port $SSHD_PORT"
@@ -85,7 +110,7 @@ configure_sshd() {
     echo "PubkeyAuthentication yes"
     echo "PasswordAuthentication no"
     echo "KbdInteractiveAuthentication no"
-    echo "AuthorizedKeysFile .ssh/authorized_keys $SSHD_STATE_DIR/authorized_keys"
+    echo "AuthorizedKeysFile .ssh/authorized_keys $SSHD_RUN_DIR/authorized_keys"
     echo "AllowTcpForwarding yes"
     echo "AllowStreamLocalForwarding yes"
     # Replace any forwarded sockets (e.g. shared clipboard) left behind by prior connections
@@ -93,8 +118,8 @@ configure_sshd() {
     echo "PrintMotd no"
     echo "Subsystem sftp internal-sftp"
     print_sshd_setenv_line
-  } >"$SSHD_STATE_DIR/sshd_config"
-  chmod 600 "$SSHD_STATE_DIR/sshd_config"
+  } >"$SSHD_RUN_DIR/sshd_config"
+  chmod 600 "$SSHD_RUN_DIR/sshd_config"
 }
 
 # Parse command-line arguments
@@ -109,6 +134,8 @@ done
 
 "$DOTFILES_PATH/scripts/install" --config --force
 register_buildx_builder
+register_ssh_identity
+touch "$SETUP_MARKER"
 
 if [[ "$setup_only" == true ]]; then
   exit 0
@@ -116,4 +143,4 @@ fi
 
 configure_sshd
 log "Starting SSH server on port $SSHD_PORT"
-exec /usr/sbin/sshd -D -e -f "$SSHD_STATE_DIR/sshd_config"
+exec /usr/sbin/sshd -D -e -f "$SSHD_RUN_DIR/sshd_config"

@@ -1,10 +1,10 @@
-# Dev container
+# Dev containers
 
-The `dev` command runs the dotfiles in a Linux container in a Kubernetes cluster. The dev container has:
+The `dev` command runs the dotfiles in Linux containers in a Kubernetes cluster. Each project gets its own dev container. A dev container has:
 
 - the same shell, editor and agent configuration as the Mac
 - the same `mise` tool versions as the Mac
-- a persistent home directory
+- a persistent project volume, and persistent shared state such as shell history
 - an SSH server, for terminal and VS Code Remote-SSH sessions
 - a BuildKit sidecar, for image builds inside the dev container
 
@@ -12,128 +12,241 @@ The `dev` command runs the dotfiles in a Linux container in a Kubernetes cluster
 
 Each user gets a namespace named after the user (e.g. `tkendrick`). Use `--namespace` to select another namespace.
 
-## Usage
+## Concepts
 
-Build the image in the cluster, then start the dev container:
+- **Project**: a named unit of work. It owns a volume, env vars, secrets, checkouts and a dev container.
+- **Project root**: the directory that holds the project volume, `~/projects/<name>`.
+- **Project container**: the dev container of one project.
+- **Shared state**: personal files that all projects of a namespace share, e.g. shell history.
+- **State volume**: the volume that holds the shared state.
+
+## Quick start
+
+Build the image in the cluster, create a project, and start its container:
 
 ```bash
 dev build --node <node>
-dev start
+dev project create grfn --storage 50Gi
+dev project start grfn
 ```
 
 Pass `--node` on the first build only. It is required only when the cluster has more than one node. All the pods run on this node. Later commands read the node from the namespace settings.
 
-`dev build` removes the BuildKit builder pod after the build. Use `--retain-builder` to keep it for debugging, for example to read its logs with `dev logs --container buildkitd`.
+`dev build` removes the BuildKit builder pod after the build. Use `--retain-builder` to keep it for debugging.
 
-Open a shell in the dev container:
-
-```bash
-dev shell
-```
-
-`dev start` also adds an SSH host named `<namespace>.<context>.k8s` (e.g. `tkendrick.colima-k8s.k8s`):
+Open a shell in the project root:
 
 ```bash
-ssh tkendrick.colima-k8s.k8s
+dev project shell grfn
 ```
 
-The SSH connection goes through `kubectl`, so it needs no open ports. `dev start` authorizes `~/.ssh/id_ed25519.pub` by default. Use `--ssh-public-key <path>` to select another key.
-
-Replace the dev container with a new one. This keeps the home directory and the settings, and runs the install plugins again:
+`dev project start` also adds an SSH host named `<project>.<namespace>.<context>.k8s` (e.g. `grfn.tkendrick.colima-k8s.k8s`):
 
 ```bash
-dev restart
+ssh grfn.tkendrick.colima-k8s.k8s
 ```
 
-`dev restart` does not apply changed settings. Use `dev start` for that.
+The SSH connection goes through `kubectl`, so it needs no open ports. `dev project start` authorizes `~/.ssh/id_ed25519.pub` by default. Use `--ssh-public-key <path>` to select another key. On macOS, the SSH connection also forwards the clipboard: `pbcopy` and `pbpaste` in the dev container use the local clipboard (this requires `socat` locally).
 
-Remove the dev container. This keeps the home directory, the secrets, the registry and the settings:
+## Home directory
+
+The home directory of a project container is part of the container filesystem: the image contents plus a writable layer. Kubernetes discards the writable layer when it recreates the container. So the home directory resets to the image contents on each restart, and a restart loses every file outside the volumes below.
+
+| Location | Volume |
+| --- | --- |
+| `~/projects/<name>` | Project volume |
+| Persisted subdirectories of `~/.local/state` | State volume of the namespace |
+| `~/.cache` | Ephemeral volume. The cluster deletes it with the pod |
+
+Keep all work in the project root.
+
+### Shared state
+
+Each namespace has one state volume, `dev-state` (128Mi). Every project container of the namespace mounts it.
+
+Persistence is opt-in, one tool directory at a time. The top-level directories of `config/dev/state/` in the dotfiles name the persisted subdirectories of `~/.local/state`. For each of them, the project container mounts the state volume subdirectory of the same name. Other subdirectories of `~/.local/state` reset on restart.
+
+Example: with `config/dev/state/zsh/` and `config/dev/state/ssh/`, the project container has this layout:
+
+```
+~/.local/state/          container filesystem
+~/.local/state/zsh/      state volume, subdirectory zsh
+~/.local/state/ssh/      state volume, subdirectory ssh
+~/.local/state/nvim/     container filesystem (lost on restart)
+```
+
+A change to `config/dev/state/` takes effect when a project container next starts or restarts.
+
+The dotfiles keep these files in `~/.local/state`, on macOS and on Linux:
+
+| File | Setting |
+| --- | --- |
+| zsh history | `HISTFILE=~/.local/state/zsh/history` |
+| Node REPL history | `NODE_REPL_HISTORY=~/.local/state/node/repl_history` |
+| SSH known hosts | `UserKnownHostsFile ~/.local/state/ssh/known_hosts` in `~/.ssh/config` |
+| sshd host key | `~/.local/state/dev/sshd/` (dev containers only) |
+
+All project containers of a namespace share one sshd host key, so the known hosts entry of one project container is valid for all of them.
+
+The image must not ship files in a persisted subdirectory, because the mount hides them.
+
+Several project containers can write the same state file at the same time. Tools that lock a file during a write (e.g. zsh history) handle this. Other tools can damage their files.
+
+## Projects
+
+### Project resources
+
+Each project uses these resources, labeled `dev.project=<name>`:
+
+| Resource | Purpose |
+| --- | --- |
+| ConfigMap `dev-project-<name>` | Project config |
+| PersistentVolumeClaim `dev-project-<name>` | Project root |
+| Secret `dev-project-<name>-secrets` | Project secrets (see `dev env --project`) |
+| Deployment `dev-project-<name>` | Project container |
+| Service `dev-project-<name>-ssh` | Optional load balancer for the SSH server |
+
+Project names have at most 30 characters: lowercase letters, digits and `-`. They start and end with a letter or digit.
+
+### Project config
+
+The project config has two keys:
+
+- `project.yaml`: the env vars, secrets, hooks and checkouts of the project.
+- `files`: the file rules for untracked files.
+
+Example `project.yaml`:
+
+```yaml
+env:
+  PI_CODING_AGENT_SESSION_DIR: ~/projects/grfn/.pi/agent/sessions
+secrets: [grfn-secrets]
+hooks:
+  sync: ./scripts/setup
+checkouts:
+  - path: grfn
+    vcs: jj
+    url: git@gitlab.com:example/grfn.git
+    hooks:
+      sync: pnpm install
+```
+
+Fields:
+
+- `env`: env vars of the project container. Values must be strings. A leading `~/` becomes the home directory of the container.
+- `secrets`: other Secrets of the namespace. Each key becomes an env var in new shells, as for `dev-env`.
+- `hooks.sync`: the project sync hook.
+- `checkouts`: the VCS repositories of the project. `path` is relative to the project root. `vcs` is `jj` or `git`. `url` identifies the remote.
+
+Validation is strict. `dev` rejects unknown fields, missing required fields and wrong types.
+
+The project container also gets these env vars:
+
+| Variable | Value |
+| --- | --- |
+| `DEV_PROJECT` | The project name |
+| `DEV_PROJECT_ROOT` | The project root |
+| `PNPM_CONFIG_STORE_DIR` | `<project root>/.pnpm-store`, so that pnpm can hard-link packages on the project volume |
+
+### Project templates
+
+`dev project create --template <file>` seeds the project config from a YAML file with the keys `project` (the `project.yaml` content) and `files` (the file rules). `dev` replaces `${PROJECT_NAME}` with the project name, and `${PROJECT_DIR}` with the project root. Without `--template`, the config has no env vars, checkouts or rules.
+
+`config/dev/project-templates/default.yaml` is an example. It keeps the agent sessions on the project volume:
+
+```yaml
+project:
+  env:
+    PI_CODING_AGENT_SESSION_DIR: ${PROJECT_DIR}/.pi/agent/sessions
+  checkouts: []
+files: |
+  .pi/agent/sessions/** left-else-right
+  .pnpm-store/**        exclude
+```
+
+### Project commands
 
 ```bash
-dev stop
+dev project create grfn --storage 50Gi [--template <file>]
+dev project list                       # projects, container state and volume size
+dev project show grfn                  # print both config keys
+dev project edit grfn [--files]        # edit project.yaml, or the file rules
+dev project start grfn
+dev project stop grfn
+dev project restart grfn
+dev project shell grfn
+dev project port-forward grfn 3000
+dev project logs grfn [--container buildkitd] [--follow]
+dev project delete grfn [--keep-volume]
 ```
 
-Remove the dev container, the home directory, and the env and plugin secrets. This keeps the registry, the settings and the SSH host entry, so `dev start` starts a dev container with an empty home directory:
-
-```bash
-dev reset
-```
-
-`dev reset` keeps mounted secrets that `dev` did not create, for example a Secret that another tool manages.
-
-Remove everything that `dev reset` removes, and also the registry, the settings, the SSH key and the SSH host entry:
-
-```bash
-dev destroy
-```
-
-`dev reset` and `dev destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
-
-## Backup and restore
-
-A backup holds the data that you cannot build again:
-
-- the home directory, without `~/.cache`
-- the `dev-env` Secret
-- the Secrets that `dev env mount` added, and the list of mounted Secrets
-- the `dev-plugins` Secret
-
-A backup does not hold the caches, the registry images, the settings or the SSH key.
-
-```bash
-dev stop
-dev backup create                          # write ./dev-backup-<namespace>-<context>-<time>.tar.gz
-dev backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
-```
-
-`dev backup create` does not replace an existing file. Use `--overwrite` to replace it. The command replaces the file only after the backup is complete.
-
-The backup file contains the secret values in plain text. `dev` writes it with mode 600, so only your user can read it.
-
-`dev backup restore` replaces the home directory and the Secrets with the contents of the file. It deletes files and Secret keys that are not in the backup. It checks the file before it deletes anything, and waits 10 seconds for Ctrl+C (skip the wait with `--yes`).
-
-Both commands refuse to run while the dev container runs. Use `--force` to change this:
-
-- `dev backup create --force` reads the home directory while the dev container runs. Files that change during the backup can be incomplete in the backup.
-- `dev backup restore --force` stops the dev container, and starts it again after the restore.
-
-You can restore a backup into another namespace or cluster. Use `--node` if the namespace has no settings and the cluster has more than one node.
-
-The backup file is a gzip tarball:
-
-- `manifest.json`: the format version, the namespace, the context, the creation time and the names of the mounted Secrets
-- `home.tar`: a tarball of the home directory, with the numeric file owners, the permissions and the extended attributes
-- `secrets/<name>.json`: the base64-encoded keys of each Secret
+- `create` requires `--storage`. The size sets the request of the project volume. Use `kubectl` to resize the volume later.
+- `edit` validates the result. On an error, it reopens the editor with the errors at the top.
+- `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev build`.
+- `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
+- `stop` scales the Deployment to zero. The volume and the config remain.
+- `restart` replaces the container. It applies the current image, state config and settings.
+- A change to `project.yaml` restarts a running container. A stopped container uses the new config at the next `start`.
+- `delete` deletes the project resources and the SSH host entry. It waits 10 seconds before it deletes the volume. Press Ctrl+C to abort, or use `--yes` to skip the wait. `--keep-volume` keeps the volume.
 
 ## Ports
 
-Forward local ports to ports of the dev container. The forwarding runs until you press Ctrl-C:
+Forward local ports to ports of a project container. The forwarding runs until you press Ctrl-C:
 
 ```bash
-dev port-forward 3000               # local port 3000 to port 3000
-dev port-forward 8080:3000 5432     # local port 8080 to port 3000, and local port 5432 to port 5432
+dev project port-forward grfn 3000             # local port 3000 to port 3000
+dev project port-forward grfn 8080:3000 5432   # local port 8080 to port 3000, and 5432 to 5432
 ```
 
-The forwarded ports listen on `127.0.0.1`. Use `--address 0.0.0.0` to accept connections from other machines on your network. The forwarding stops when the dev container restarts.
+The forwarded ports listen on `127.0.0.1`. Use `--address 0.0.0.0` to accept connections from other machines on your network. The forwarding stops when the container restarts.
 
-SSH connections can also forward ports, for example `ssh -L 3000:localhost:3000 tkendrick.colima-k8s.k8s`. VS Code Remote-SSH forwards the ports of new servers in the dev container automatically.
+SSH connections can also forward ports, for example `ssh -L 3000:localhost:3000 grfn.tkendrick.colima-k8s.k8s`. VS Code Remote-SSH forwards the ports of new servers automatically.
 
 ## Environment variables and secrets
 
-`dev env` manages Kubernetes Secrets. Each key of a mounted Secret becomes an environment variable in new shells in the dev container. The dev container always mounts the `dev-env` Secret.
+`dev env` manages Kubernetes Secrets. Each key of a mounted Secret becomes an env var in new shells in the project containers.
+
+Every project container mounts these Secrets:
+
+- `dev-env`
+- the Secrets that `dev env mount` added
+- the project Secret `dev-project-<name>-secrets`
+- the Secrets in the `secrets` field of the project config
 
 ```bash
 dev env import zsh-env/.*.env              # copy local .env files into dev-env
 dev env set GITLAB_TOKEN                   # prompt for the value (or read it from stdin)
 dev env list                               # list the keys (not the values)
-dev env mount aws-credentials              # mount another Secret of the namespace
+dev env mount aws-credentials              # mount another Secret in all project containers
+dev env set API_KEY --project grfn         # set a key in the project Secret of grfn
 ```
 
-Changes to Secret values reach new shells in about a minute, without a restart. `dev env mount` and `dev env unmount` restart the dev container.
+Changes to Secret values reach new shells in about a minute, without a restart. `dev env mount` and `dev env unmount` restart the running project containers. They do not accept `--project`: add the Secret to the `secrets` field of the project config instead.
+
+## SSH keys
+
+The namespace has two SSH keys, one for each direction:
+
+| Secret | Direction | Purpose |
+| --- | --- | --- |
+| `dev-ssh-authorized-keys` | Inbound | Public key that may log in to the project containers |
+| `dev-ssh-identity` | Outbound | Private key that the containers use to connect to other hosts, mainly git remotes |
+
+`dev project start` sets the inbound key. `dev ssh-key` manages the outbound key:
+
+```bash
+dev ssh-key generate      # create a new key and print its public key
+dev ssh-key set <file>    # store an existing private key without a passphrase
+dev ssh-key show          # print the public key
+```
+
+`generate` and `set` refuse to replace an existing key. Use `--force` to replace it. Add the public key to the git hosts, for example as a GitLab or GitHub SSH key.
+
+The container entrypoint copies the key to `/tmp/dev-ssh-identity` and adds it as an `IdentityFile` for all hosts. Running containers use a new key after `dev project restart`. In an SSH session with agent forwarding, ssh tries the agent keys first.
 
 ## Install plugins
 
-Git ignores the install plugins that start with a dot, so the image does not contain them. `dev plugins` copies such plugin files into the `dev-plugins` Secret. The dev container runs the plugin files in this Secret together with the plugins in the image. See [install.md](./install.md#install-plugins) for the plugin file names.
+Git ignores the install plugins that start with a dot, so the image does not contain them. `dev plugins` copies such plugin files into the `dev-plugins` Secret. The project containers run the plugin files in this Secret together with the plugins in the image. See [install.md](./install.md#install-plugins) for the plugin file names.
 
 ```bash
 dev plugins sync scripts/install.d/.*.sh   # replace the files in dev-plugins with the given files
@@ -143,7 +256,19 @@ dev plugins reset                          # remove all files
 
 `dev plugins sync` removes the files that are not in its arguments.
 
-The dev container runs the plugins when it starts. Changes take effect on the next start. Run `dev restart` to apply them now. The dev container runs only `config` files and `env` files. It does not run `packages` files.
+The project containers run the plugins when they start. Run `dev project restart <name>` to apply changes now. The containers run only `config` files and `env` files. They do not run `packages` files.
+
+## Namespace commands
+
+```bash
+dev status          # settings, projects, state volume and registry tags
+dev reset           # delete all projects, the state volume, and the env and plugin secrets
+dev destroy         # also delete the registry, the settings, the SSH keys and the SSH host entries
+```
+
+`dev reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry, the settings and both SSH keys.
+
+`dev reset` and `dev destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 
 ## Images
 
@@ -152,7 +277,7 @@ Each namespace has an image registry. The registry runs on the network of the no
 - Push images to `$DEV_REGISTRY_PUSH` (e.g. `registry.tkendrick.svc:5000/app:1.0`).
 - Refer to the same images in pod specs as `$DEV_REGISTRY_PULL` (e.g. `localhost:5000/app:1.0`).
 
-For example, inside the dev container:
+For example, inside a project container:
 
 ```bash
 docker buildx build --tag "$DEV_REGISTRY_PUSH/app:1.0" --push .
@@ -160,22 +285,22 @@ docker buildx build --tag "$DEV_REGISTRY_PUSH/app:1.0" --push .
 
 Pods that use these images must run on the same node as the registry.
 
-The registry keeps its images in temporary storage. A registry restart loses the images. Run `dev build` again to restore them.
+The registry keeps its images in temporary storage. A registry restart loses the images. Run `dev build` again to restore them. Print the registry logs with `dev registry logs [--follow]`.
 
 ### Prune old dev images
 
 Each `dev build` pushes a new tag of the dev image. The registry keeps the older tags until it restarts, and they use space on the node disk. A prune removes them:
 
 ```bash
-dev prune --dry-run   # print the tags that a prune removes
-dev prune
-dev build --prune     # build, then prune
+dev registry prune --dry-run   # print the tags that a prune removes
+dev registry prune
+dev build --prune              # build, then prune
 ```
 
-A prune keeps two tags of the dev image:
+A prune keeps these tags of the dev image:
 
 - the tag of the last build
-- the tag that the dev container Deployment runs, so that a restarted dev container can pull its image
+- the tags that the project Deployments run, so that a restarted project container can pull its image
 
 A prune does these steps:
 
@@ -184,7 +309,7 @@ A prune does these steps:
 
 The garbage collection applies to all repositories in the registry. It deletes untagged manifests of your own images too.
 
-Do not prune while an image push to the registry runs, for example a `docker buildx build --push` in the dev container. The garbage collection can delete the layers of an image that is not complete, and the image is then damaged.
+Do not prune while an image push to the registry runs, for example a `docker buildx build --push` in a project container. The garbage collection can delete the layers of an image that is not complete, and the image is then damaged.
 
 A prune does not remove images from the node. The kubelet deletes unused images from the node when the node disk is almost full.
 
@@ -205,6 +330,6 @@ When a Dev Container starts, it registers the dotfiles configuration in the home
 
 ## Limitations
 
-- The dev container loses tools that `mise use` adds when it restarts. Add the tools to `config/mise/mise.toml` and run `dev build` instead.
-- The dev container loses the caches in `~/.cache` when it restarts.
+- A project container loses tools that `mise use` adds when it restarts. Add the tools to `config/mise/mise.toml` and run `dev build` instead.
+- A project container loses the caches in `~/.cache` when it restarts.
 - The `sandbox` command has no effect on Linux. It runs the command without restrictions.

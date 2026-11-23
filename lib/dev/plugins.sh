@@ -7,7 +7,7 @@ plugin_file_names() {
 }
 
 log_plugins_restart_hint() {
-  log "The dev container runs the plugins when it next starts"
+  log "The project containers run the plugins when they next start"
 }
 
 cmd_plugins_sync() {
@@ -47,15 +47,15 @@ cmd_plugins_reset() {
   log_plugins_restart_hint
 }
 
+# Usage: cmd_plugins <action> [<argument>...]
 cmd_plugins() {
-  [[ ${#positionals[@]} -ge 1 ]] || { usage >&2; exit 1; }
-  local action="${positionals[0]}"
-  local args=("${positionals[@]:1}")
+  local action="$1"
+  shift
   case "$action" in
-    sync) [[ ${#args[@]} -ge 1 ]] || die "plugins sync requires at least one file"; cmd_plugins_sync "${args[@]}" ;;
-    list) [[ ${#args[@]} -eq 0 ]] || { usage >&2; exit 1; }; cmd_plugins_list ;;
-    reset) [[ ${#args[@]} -eq 0 ]] || { usage >&2; exit 1; }; cmd_plugins_reset ;;
-    *) log "Unknown plugins subcommand: $action"; usage >&2; exit 1 ;;
+    sync) expect_args 1; cmd_plugins_sync "$@" ;;
+    list) expect_args 0 0; cmd_plugins_list ;;
+    reset) expect_args 0 0; cmd_plugins_reset ;;
+    *) usage_error "Unknown plugins subcommand: $action" ;;
   esac
 }
 

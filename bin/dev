@@ -2,83 +2,42 @@
 set -euo pipefail
 
 DOTFILES_PATH="$(realpath "$(dirname "$(realpath "$0")")/..")"
-DEV_SCRIPT_PATH="$DOTFILES_PATH/bin/dev"
-K8S_BASE_PATH="$DOTFILES_PATH/container/k8s"
-LIB_PATH="$DOTFILES_PATH/lib/dev"
-DOCKERFILE_PATH="container/Dockerfile"
-SETTINGS_CONFIGMAP="dev-settings"
-SSH_SECRET="dev-ssh"
-DEFAULT_ENV_SECRET="dev-env"
-PLUGINS_SECRET="dev-plugins"
-HOME_PVC="dev-home"
-CONFIRMATION_TIMEOUT=10
-BACKUP_HELPER_POD="dev-backup"
-BACKUP_HELPER_IMAGE="debian:stable-slim"
-BACKUP_HOME_MOUNT="/backup/home"
-BACKUP_FORMAT_VERSION=1
-ENV_MOUNT_DIR="/run/secrets/env"
-DEFAULT_REGISTRY_PORT=5000
-REGISTRY_CONFIG_PATH="/etc/distribution/config.yml"
-SSHD_PORT=2222
-PART_OF_LABEL="app.kubernetes.io/part-of=dev"
-NODE_HOSTNAME_LABEL="kubernetes.io/hostname"
-# Local directory of the sockets that serve the macOS clipboard to the dev container over SSH
-CLIPBOARD_DIR="$HOME/.cache/dev/clipboard"
-# Paths of the forwarded clipboard sockets in the dev container (container/bin/pbcopy and container/bin/pbpaste use them)
-CLIPBOARD_REMOTE_PREFIX="/tmp/dev-clipboard"
+# shellcheck source=lib/dev/constants.sh
+source "$DOTFILES_PATH/lib/dev/constants.sh"
 
 usage() {
   local command_name
   command_name="$(basename "$0")"
   cat <<EOF
-Usage: $command_name <subcommand> [options]
+Usage: $command_name <command> [options]
 
-Build and run a dev container in a Kubernetes cluster.
+Build and run one dev container per project in a Kubernetes cluster.
 
-The dev container is an Ubuntu image with the dotfiles installed. It has:
-  - a persistent home directory
-  - an SSH server
-  - a BuildKit sidecar that builds images
+A project has its own volume (~/projects/<name>), env vars, secrets, checkouts and dev container.
+All project containers of a namespace share the state volume, which holds the persisted
+subdirectories of ~/.local/state. The rest of the home directory resets when a container restarts.
 
-Images are stored in a registry deployed to the same namespace. All pods run on the same node.
-This allows pods within the namespace to pull images directly from the registry via localhost http:// urls.
+Each dev container is an Ubuntu image with the dotfiles installed, an SSH server and a BuildKit
+sidecar. Images are stored in a registry in the same namespace. All pods run on the same node.
 
-Subcommands:
+Namespace commands:
   build [options]            Build the dev container image in the cluster and push it to the registry
       --node <name>            Node to run all pods on. Required for the first build,
                                unless the cluster has one node.
       --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
       --retain-builder         Keep the BuildKit builder pod after the build, for debugging
-      --prune                  After the build, remove the older dev images from the registry (see prune)
-  prune [--dry-run]          Remove the dev images from the registry, except the image of the last build
-                             and the image that the dev container runs. Then free their space.
+      --prune                  After the build, remove the older dev images from the registry
+  registry prune [--dry-run] Remove the dev images from the registry, except the image of the last build
+                             and the images that project Deployments run. Then free their space.
                              Do not run this while an image push to the registry runs.
-      --dry-run                Print what prune removes, without removing anything
-  start [options]            Start the dev container, or apply changed settings to it
-      --tag <tag>              Image tag to run (default: the tag of the last build)
-      --ssh-public-key <path>  Public key for SSH login
-                               (default: ~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub)
-      --ssh-port <port>        Expose the SSH server on <port> through a LoadBalancer service.
-                               Set to 0 to remove the service.
-      --node, --registry-port  Same as for build
-  restart                    Replace the dev container with a new one. Use start to apply changed settings.
-  shell                      Open an interactive zsh session in the dev container
-  port-forward [options] <[local:]remote>...
-                             Forward local ports to the dev container until interrupted
-                             (e.g. "3000" or "8080:3000")
-      --address <addr>         Local address to listen on (default: 127.0.0.1)
-  status                     Show the settings and the state of the dev container resources
-  logs [options]             Print the logs of a container
-      --container <name>       Container to read: dev (default), buildkitd, prepare-volumes or registry
-      --follow                 Keep printing new log lines
-  stop                       Remove the dev container. The home directory, the secrets and the registry remain.
-  reset [--yes]              Remove the dev container, the home directory, and the env and plugin secrets.
-                             Mounted secrets are removed only if dev created them. The registry, the settings
-                             and the SSH host entry remain.
-  destroy [--yes]            Remove everything that reset removes, and also the registry, the settings,
-                             the SSH key secret and the SSH host entry
-      --yes                    Skip confirmation timeout before deleting data
-  env <subcommand>           Manage the secrets that provide environment variables to the dev container
+  registry logs [--follow]   Print the logs of the registry
+  status                     Show the settings, the projects, the state volume and the registry tags
+  reset [--yes]              Delete all projects, the state volume, and the env and plugin secrets.
+                             Mounted secrets are deleted only if dev created them.
+  destroy [--yes]            Delete everything that reset deletes, plus the registry, the settings,
+                             the SSH keys and the SSH host entries
+  env <subcommand> [--project <name>]
+                             Manage the secrets that provide env vars to the project containers
       list                     List the mounted secrets and their keys (values are not shown)
       get <key>                Print the value of a key
       set <key>                Set a key to a value read from a hidden prompt or from stdin
@@ -87,24 +46,78 @@ Subcommands:
                                Set keys from .env files of KEY=VALUE lines. Quotes are removed.
                                With --replace, remove all keys not in the files.
       edit                     Edit the keys as KEY=VALUE lines in the editor. Quotes are kept.
-      mount <secret>           Mount another secret of the namespace (restarts the dev container)
-      unmount <secret>         Unmount a secret (restarts the dev container)
+      mount <secret>           Mount another secret of the namespace in all project containers
+      unmount <secret>         Unmount a secret
       --secret <name>          Secret to manage (default: $DEFAULT_ENV_SECRET)
-  plugins <subcommand>       Manage the install plugins that the dev container runs when it starts
+      --project <name>         Manage the project secret ${PROJECT_PREFIX}<name>-secrets
+  plugins <subcommand>       Manage the install plugins that the project containers run when they start
       sync <file>...           Replace all plugin files in the $PLUGINS_SECRET secret with <file>...
-                               (e.g. scripts/install.d/.*.sh)
       list                     List the plugin files
       reset                    Remove all plugin files
-  backup <subcommand>        Save and restore the home directory and the env and plugin secrets
-      create [<file>]          Write a backup to <file>
-                               (default: ./dev-backup-<namespace>-<context>-<UTC time>.tar.gz)
+  ssh-key <subcommand>       Manage the SSH key that the containers use to connect to other hosts
+      generate [--force]       Create a new key and print its public key
+      set <file> [--force]     Store an existing private key
+      show                     Print the public key
+  backup create [<file>]     Write the state volume and the namespace secrets to <file>
+                             (default: ./dev-backup-<namespace>-<context>-<UTC time>.tar.gz)
       --overwrite              Replace <file> if it exists
-      restore <file>           Replace the home directory and the secrets with the contents of <file>
-      --force                  Allow a backup or a restore while the dev container runs. A restore stops
-                               the dev container and starts it again afterwards.
-      --yes                    Do not wait $CONFIRMATION_TIMEOUT seconds for Ctrl+C before a restore deletes data
-      --node                   Same as for build
-  proxy                      Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
+  backup restore <file>      Replace the state volume and the namespace secrets with the contents of <file>
+      --force                  Stop the running project containers, and start them again afterwards
+      --yes                    Do not wait $CONFIRMATION_TIMEOUT seconds for Ctrl+C before deleting data
+
+Project commands:
+  project create <name> --storage <size> [--template <file>]
+                             Create a project with a volume of <size> (e.g. 50Gi). The template is a
+                             YAML file with the keys "project" and "files". \${PROJECT_NAME} and
+                             \${PROJECT_DIR} in the template are replaced.
+  project list               List the projects
+  project show <name>        Print the project config
+  project edit <name> [--files]
+                             Edit project.yaml (or the file rules) in the editor
+  project delete <name> [--keep-volume] [--yes]
+                             Delete the project resources
+  project start <name> [options]
+                             Start the project container, or apply changed settings to it
+      --ssh-public-key <path>  Public key for SSH login
+                               (default: ~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub)
+      --ssh-port <port>        Expose the SSH server on <port> through a LoadBalancer service.
+                               Set to 0 to remove the service.
+      --node, --registry-port  Same as for build
+  project stop <name>        Stop the project container. The volume and the config remain.
+  project restart <name>     Replace the project container with a new one
+  project shell <name>       Open an interactive zsh session in the project root
+  project port-forward <name> [--address <addr>] <[local:]remote>...
+                             Forward local ports to the project container until interrupted
+  project logs <name> [--container <name>] [--follow]
+                             Print the logs of a container: dev (default), buildkitd or prepare-volumes
+  project proxy <name>       Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
+  project hook <hook> <project> [<workspace>...]
+                             Run a hook (sync) in all workspaces, or in the listed workspaces
+  project checkout add <project> <path> --vcs <vcs> --url <url> [--overwrite]
+  project checkout adopt <project> <path> [--vcs <vcs>] [--url <url>]
+  project checkout remove <project> <path> [--keep-files]
+  project checkout list <project>
+  project status <project> [--side <side>]
+                             Report whether a handoff from this replica would succeed
+  project diff <project> --left <side> --right <side> [--config-strategy <s>] [--files-strategy <s>]
+                             Print the plan of a project merge
+  project merge <project> --left <side> --right <side> [--config-strategy <s>] [--files-strategy <s>]
+                             Merge the project config and the untracked files of two replicas
+  project handoff <project> --from <side> --to <side> [--dry-run]
+                             Make the target replica a copy of the source replica
+  project backup create <project> [<file>] [--overwrite]
+  project backup restore <project> <file> [--yes]
+      --allow <kind>[,<kind>...]
+                               Override refusals of the named kinds (handoff, backup)
+
+State commands:
+  state status [<project>]   List the files of a running project container that a restart loses
+  state diff --left <side> --right <side>
+                             Print the plan of a state merge
+  state merge --left <side> --right <side>
+                             Merge the state volumes of two replicas
+  state handoff --from <side> --to <side> [--dry-run]
+                             Copy the state volume of the source replica to the target replica
 
 Global options:
   --kubeconfig <path>        Kubeconfig file (default: KUBECONFIG, or ~/.kube/config)
@@ -112,15 +125,18 @@ Global options:
   --namespace <name>         Namespace (default: the current user name)
   -h, --help                 Show this help message and exit
 
-The settings of each namespace (node, registry port, image tag and mounted secrets) are stored in the
-$SETTINGS_CONFIGMAP ConfigMap, so later commands only need --kubeconfig, --context and --namespace.
+A side names a replica as <context>[/<namespace>]. The namespace defaults to the namespace of the
+global options.
 
-"start" registers the SSH host <namespace>.<context>.k8s with ssh-hosts. Connect with:
-  ssh <namespace>.<context>.k8s
+The settings of each namespace (node, registry port, image tag, mounted secrets, SSH ports) are
+stored in the $SETTINGS_CONFIGMAP ConfigMap, so later commands only need --kubeconfig, --context and
+--namespace.
+
+"project start" registers the SSH host <project>.<namespace>.<context>.k8s with ssh-hosts.
 On macOS, the SSH connection also forwards the clipboard: pbcopy and pbpaste in the dev container
 use the local clipboard (requires socat locally).
 
-Inside the dev container, push images to \$DEV_REGISTRY_PUSH and refer to them in pod specs as
+Inside a dev container, push images to \$DEV_REGISTRY_PUSH and refer to them in pod specs as
 \$DEV_REGISTRY_PULL (for example \$DEV_REGISTRY_PULL/app:1.0).
 EOF
 }
@@ -131,12 +147,24 @@ source "$LIB_PATH/common.sh"
 source "$LIB_PATH/registry.sh"
 # shellcheck source=lib/dev/build.sh
 source "$LIB_PATH/build.sh"
-# shellcheck source=lib/dev/workspace.sh
-source "$LIB_PATH/workspace.sh"
+# shellcheck source=lib/dev/workload.sh
+source "$LIB_PATH/workload.sh"
+# shellcheck source=lib/dev/project.sh
+source "$LIB_PATH/project.sh"
+# shellcheck source=lib/dev/namespace.sh
+source "$LIB_PATH/namespace.sh"
 # shellcheck source=lib/dev/env.sh
 source "$LIB_PATH/env.sh"
 # shellcheck source=lib/dev/plugins.sh
 source "$LIB_PATH/plugins.sh"
+# shellcheck source=lib/dev/sshkey.sh
+source "$LIB_PATH/sshkey.sh"
+# shellcheck source=lib/dev/state.sh
+source "$LIB_PATH/state.sh"
+# shellcheck source=lib/dev/engine.sh
+source "$LIB_PATH/engine.sh"
+# shellcheck source=lib/dev/sync.sh
+source "$LIB_PATH/sync.sh"
 # shellcheck source=lib/dev/backup.sh
 source "$LIB_PATH/backup.sh"
 
@@ -153,7 +181,6 @@ opt_registry_port=""
 opt_retain_builder=false
 opt_prune=false
 opt_dry_run=false
-opt_tag=""
 opt_ssh_public_key=""
 opt_ssh_port=""
 opt_container="dev"
@@ -161,70 +188,116 @@ opt_follow=false
 opt_yes=false
 opt_force=false
 opt_overwrite=false
-opt_secret="$DEFAULT_ENV_SECRET"
+opt_secret=""
+opt_project=""
 opt_replace=false
 opt_address="127.0.0.1"
+opt_storage=""
+opt_template=""
+opt_keep_volume=false
+opt_files=false
+opt_keep_files=false
+opt_vcs=""
+opt_url=""
+opt_from=""
+opt_to=""
+opt_left=""
+opt_right=""
+opt_side=""
+opt_allow=""
+opt_config_strategy=""
+opt_files_strategy=""
 positionals=()
-# Temporary directory of the current subcommand, removed on exit
-work_dir=""
+given_options=()
 registry_forward_pid=""
 registry_forward_port=""
 
-# Options that each subcommand accepts, in addition to the global options
-subcommand_options() {
+# Options that each command accepts, in addition to the global options
+command_options() {
   case "$1" in
     build) echo "--node --registry-port --retain-builder --prune" ;;
-    prune) echo "--dry-run" ;;
-    start) echo "--node --registry-port --tag --ssh-public-key --ssh-port" ;;
-    logs) echo "--container --follow" ;;
+    "registry prune") echo "--dry-run" ;;
+    "registry logs") echo "--follow" ;;
     reset|destroy) echo "--yes" ;;
-    backup) echo "--force --overwrite --yes --node" ;;
-    env) echo "--secret --replace" ;;
-    port-forward) echo "--address" ;;
+    "env "*) echo "--secret --project --replace" ;;
+    "ssh-key generate"|"ssh-key set") echo "--force" ;;
+    "backup create") echo "--overwrite" ;;
+    "backup restore") echo "--force --yes --node" ;;
+    "project create") echo "--storage --template" ;;
+    "project edit") echo "--files" ;;
+    "project delete") echo "--keep-volume --yes" ;;
+    "project start") echo "--ssh-public-key --ssh-port --node --registry-port" ;;
+    "project port-forward") echo "--address" ;;
+    "project logs") echo "--container --follow" ;;
+    "project checkout add") echo "--vcs --url --overwrite" ;;
+    "project checkout adopt") echo "--vcs --url" ;;
+    "project checkout remove") echo "--keep-files" ;;
+    "project status") echo "--side" ;;
+    "project diff"|"project merge") echo "--left --right --config-strategy --files-strategy" ;;
+    "project handoff") echo "--from --to --dry-run --allow" ;;
+    "project backup create") echo "--overwrite --allow" ;;
+    "project backup restore") echo "--allow --yes" ;;
+    "state diff"|"state merge") echo "--left --right" ;;
+    "state handoff") echo "--from --to --dry-run" ;;
     *) echo "" ;;
   esac
 }
 
-if [[ $# -eq 0 ]]; then
+# Print the number of leading positionals that name the command
+command_word_count() {
+  case "${positionals[0]}" in
+    build|status|reset|destroy) echo 1 ;;
+    registry|env|plugins|ssh-key|backup|state) echo 2 ;;
+    project)
+      case "${positionals[1]:-}" in
+        backup|checkout) echo 3 ;;
+        *) echo 2 ;;
+      esac
+      ;;
+    *) echo 0 ;;
+  esac
+}
+
+usage_error() {
+  [[ $# -eq 0 ]] || log "$*"
   usage >&2
   exit 1
-fi
-subcommand="$1"
-shift
-case "$subcommand" in
-  -h|--help) usage; exit 0 ;;
-  build|prune|start|restart|shell|port-forward|status|logs|stop|reset|destroy|backup|env|plugins|proxy) ;;
-  *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
-esac
+}
 
-allowed_options=" $(subcommand_options "$subcommand") "
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--node|--registry-port|--tag|--ssh-public-key|--ssh-port|--container|--secret|--address)
+    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-public-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
         --context) context="$2" ;;
         --namespace) namespace="$2"; namespace_from_option=true ;;
-        *)
-          [[ "$allowed_options" == *" $1 "* ]] || die "$subcommand does not accept $1"
-          case "$1" in
-            --node) opt_node="$2" ;;
-            --registry-port) opt_registry_port="$2" ;;
-            --tag) opt_tag="$2" ;;
-            --ssh-public-key) opt_ssh_public_key="$2" ;;
-            --ssh-port) opt_ssh_port="$2" ;;
-            --container) opt_container="$2" ;;
-            --secret) opt_secret="$2" ;;
-            --address) opt_address="$2" ;;
-          esac
-          ;;
+        --node) opt_node="$2" ;;
+        --registry-port) opt_registry_port="$2" ;;
+        --ssh-public-key) opt_ssh_public_key="$2" ;;
+        --ssh-port) opt_ssh_port="$2" ;;
+        --container) opt_container="$2" ;;
+        --secret) opt_secret="$2" ;;
+        --project) opt_project="$2" ;;
+        --address) opt_address="$2" ;;
+        --storage) opt_storage="$2" ;;
+        --template) opt_template="$2" ;;
+        --vcs) opt_vcs="$2" ;;
+        --url) opt_url="$2" ;;
+        --from) opt_from="$2" ;;
+        --to) opt_to="$2" ;;
+        --left) opt_left="$2" ;;
+        --right) opt_right="$2" ;;
+        --side) opt_side="$2" ;;
+        --allow) opt_allow="${opt_allow:+$opt_allow,}$2" ;;
+        --config-strategy) opt_config_strategy="$2" ;;
+        --files-strategy) opt_files_strategy="$2" ;;
       esac
+      given_options+=("$1")
       shift 2
       ;;
-    --retain-builder|--prune|--dry-run|--follow|--yes|--force|--overwrite|--replace)
-      [[ "$allowed_options" == *" $1 "* ]] || die "$subcommand does not accept $1"
+    --retain-builder|--prune|--dry-run|--follow|--yes|--force|--overwrite|--replace|--keep-volume|--files|--keep-files)
       case "$1" in
         --retain-builder) opt_retain_builder=true ;;
         --prune) opt_prune=true ;;
@@ -234,23 +307,36 @@ while [[ $# -gt 0 ]]; do
         --force) opt_force=true ;;
         --overwrite) opt_overwrite=true ;;
         --replace) opt_replace=true ;;
+        --keep-volume) opt_keep_volume=true ;;
+        --files) opt_files=true ;;
+        --keep-files) opt_keep_files=true ;;
       esac
+      given_options+=("$1")
       shift
       ;;
-    -*) log "Unknown option: $1"; usage >&2; exit 1 ;;
+    -*) usage_error "Unknown option: $1" ;;
     *) positionals+=("$1"); shift ;;
   esac
 done
 
-if [[ " env plugins port-forward backup " != *" $subcommand "* && ${#positionals[@]} -gt 0 ]]; then
-  log "Unexpected argument: ${positionals[0]}"
-  usage >&2
-  exit 1
-fi
+[[ ${#positionals[@]} -gt 0 ]] || usage_error
+word_count="$(command_word_count)"
+[[ "$word_count" -gt 0 && ${#positionals[@]} -ge "$word_count" ]] || usage_error "Unknown command: ${positionals[*]}"
+command_key="${positionals[*]:0:$word_count}"
+args=("${positionals[@]:$word_count}")
+
+allowed_options=" $(command_options "$command_key") "
+for option in ${given_options[@]+"${given_options[@]}"}; do
+  case "$option" in
+    --kubeconfig|--context|--namespace) ;;
+    *) [[ "$allowed_options" == *" $option "* ]] || die "$command_key does not accept $option" ;;
+  esac
+done
 case "$opt_container" in
-  dev|buildkitd|prepare-volumes|registry) ;;
+  dev|buildkitd|prepare-volumes) ;;
   *) die "unknown container: $opt_container" ;;
 esac
+[[ -z "$opt_secret" || -z "$opt_project" ]] || die "--secret and --project cannot be used together"
 
 kube_args=()
 [[ -n "$kubeconfig" ]] && kube_args+=(--kubeconfig "$kubeconfig")
@@ -258,25 +344,64 @@ kube_args=()
 if [[ -z "$namespace" ]]; then
   namespace="$(dns_label "$(whoami)")"
 fi
+default_namespace="$namespace"
+trap run_cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-if [[ "$subcommand" != proxy ]]; then
+# Check the number of command arguments
+# Usage: expect_args <min> [<max>]  (no <max>: any number of arguments)
+expect_args() {
+  local min="$1"
+  local max="${2:-}"
+  [[ ${#args[@]} -ge "$min" ]] || usage_error "$command_key: missing arguments"
+  [[ -z "$max" || ${#args[@]} -le "$max" ]] || usage_error "$command_key: unexpected argument: ${args[$max]}"
+}
+
+if [[ "$command_key" != "project proxy" ]]; then
   load_settings
 fi
 
-case "$subcommand" in
-  build) cmd_build ;;
-  prune) cmd_prune ;;
-  start) cmd_start ;;
-  restart) cmd_restart ;;
-  shell) cmd_shell ;;
-  port-forward) cmd_port_forward ;;
-  status) cmd_status ;;
-  logs) cmd_logs ;;
-  stop) cmd_stop ;;
-  reset) cmd_reset ;;
-  destroy) cmd_destroy ;;
-  env) cmd_env ;;
-  plugins) cmd_plugins ;;
-  backup) cmd_backup ;;
-  proxy) cmd_proxy ;;
+case "$command_key" in
+  build) expect_args 0 0; cmd_build ;;
+  "registry prune") expect_args 0 0; cmd_registry_prune ;;
+  "registry logs") expect_args 0 0; cmd_registry_logs ;;
+  status) expect_args 0 0; cmd_status ;;
+  reset) expect_args 0 0; cmd_reset ;;
+  destroy) expect_args 0 0; cmd_destroy ;;
+  "env "*) cmd_env "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
+  "plugins "*) cmd_plugins "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
+  "ssh-key generate") expect_args 0 0; cmd_ssh_key_generate ;;
+  "ssh-key set") expect_args 1 1; cmd_ssh_key_set "${args[0]}" ;;
+  "ssh-key show") expect_args 0 0; cmd_ssh_key_show ;;
+  "backup create") expect_args 0 1; cmd_backup_create ${args[@]+"${args[@]}"} ;;
+  "backup restore") expect_args 1 1; cmd_backup_restore "${args[0]}" ;;
+  "project create") expect_args 1 1; cmd_project_create "${args[0]}" ;;
+  "project list") expect_args 0 0; cmd_project_list ;;
+  "project show") expect_args 1 1; cmd_project_show "${args[0]}" ;;
+  "project edit") expect_args 1 1; cmd_project_edit "${args[0]}" ;;
+  "project delete") expect_args 1 1; cmd_project_delete "${args[0]}" ;;
+  "project start") expect_args 1 1; cmd_project_start "${args[0]}" ;;
+  "project stop") expect_args 1 1; cmd_project_stop "${args[0]}" ;;
+  "project restart") expect_args 1 1; cmd_project_restart "${args[0]}" ;;
+  "project shell") expect_args 1 1; cmd_project_shell "${args[0]}" ;;
+  "project port-forward") expect_args 2; cmd_project_port_forward "${args[@]}" ;;
+  "project logs") expect_args 1 1; cmd_project_logs "${args[0]}" ;;
+  "project proxy") expect_args 1 1; cmd_project_proxy "${args[0]}" ;;
+  "project hook") expect_args 2; cmd_project_hook "${args[@]}" ;;
+  "project checkout add") expect_args 2 2; cmd_checkout_add "${args[@]}" ;;
+  "project checkout adopt") expect_args 2 2; cmd_checkout_adopt "${args[@]}" ;;
+  "project checkout remove") expect_args 2 2; cmd_checkout_remove "${args[@]}" ;;
+  "project checkout list") expect_args 1 1; cmd_checkout_list "${args[0]}" ;;
+  "project status") expect_args 1 1; cmd_project_status "${args[0]}" ;;
+  "project diff") expect_args 1 1; cmd_project_merge "${args[0]}" diff ;;
+  "project merge") expect_args 1 1; cmd_project_merge "${args[0]}" merge ;;
+  "project handoff") expect_args 1 1; cmd_project_handoff "${args[0]}" ;;
+  "project backup create") expect_args 1 2; cmd_project_backup_create "${args[@]}" ;;
+  "project backup restore") expect_args 2 2; cmd_project_backup_restore "${args[@]}" ;;
+  "state status") expect_args 0 1; cmd_state_status ${args[@]+"${args[@]}"} ;;
+  "state diff") expect_args 0 0; cmd_state_merge diff ;;
+  "state merge") expect_args 0 0; cmd_state_merge merge ;;
+  "state handoff") expect_args 0 0; cmd_state_handoff ;;
+  *) usage_error "Unknown command: $command_key" ;;
 esac

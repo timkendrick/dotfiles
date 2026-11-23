@@ -44,8 +44,7 @@ cmd_build() {
   resolve_placement
   ensure_namespace
   save_settings
-  apply_components registry
-  wait_for_registry
+  ensure_registry
 
   local node arch tag image builder
   node="$(setting node)"
@@ -55,8 +54,7 @@ cmd_build() {
   image="$(registry_push_host)/dev:$tag"
   builder="dev-builder-$(dns_label "$(resolve_context)")-$namespace"
 
-  work_dir="$(mktemp -d)"
-  trap 'rm -rf "$work_dir"' EXIT
+  ensure_work_dir
   mkdir -p "$work_dir/context"
   write_build_context "$work_dir/context"
   write_buildkitd_config "$work_dir/buildkitd.toml"
@@ -105,13 +103,9 @@ cmd_build() {
   save_settings
   log "Built $image"
   if [[ "$opt_prune" == true ]]; then
-    prune_registry || log "Warning: the registry prune failed. Run \"dev prune\" to try again."
+    prune_registry || log "Warning: the registry prune failed. Run \"dev registry prune\" to try again."
   fi
-  log "Run \"dev start\" to start the dev container with this image"
+  log "Run \"dev project start <name>\" to start a project container with this image"
 }
 
-cmd_prune() {
-  resource_exists deployment registry || die "namespace $namespace has no registry: run \"dev build\" first"
-  prune_registry || die "the registry prune failed"
-}
 

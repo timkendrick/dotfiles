@@ -1,9 +1,10 @@
-# Dev container, with a BuildKit sidecar for image builds
-# The overlay adds the home directory volume mounts, the node selector and the registry addresses.
+# Project dev container, with a BuildKit sidecar for image builds
+# bin/dev fills in the names, the labels, the image, the node, the project volume mounts and the env
+# vars. It also derives the helper pod of the project from this template.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: dev
+  name: project
 spec:
   replicas: 1
   strategy:
@@ -18,7 +19,7 @@ spec:
           - name: ndots
             value: "1"
       initContainers:
-        # Volumes start out owned by root: give the home and cache directories to the image user
+        # Volumes start out owned by root: create the directories in the arguments and give them to the image user
         - name: prepare-volumes
           image: dev
           securityContext:
@@ -29,8 +30,11 @@ spec:
             - |
               set -eu
               owner="$(stat -c %u:%g /opt/dotfiles)"
-              chown "$owner" "$USER_HOME" "$XDG_CACHE_HOME"
-              chmod 755 "$USER_HOME"
+              for dir in "$@"; do
+                mkdir -p "$dir"
+                chown "$owner" "$dir"
+              done
+            - prepare-volumes
       containers:
         - name: dev
           image: dev
@@ -51,10 +55,10 @@ spec:
               port: ssh
           volumeMounts:
             - name: ssh-authorized-keys
-              mountPath: /run/secrets/dev-ssh
+              mountPath: /run/secrets/dev-ssh-authorized-keys
               readOnly: true
-            - name: dev-env
-              mountPath: /run/secrets/env/dev-env
+            - name: ssh-identity
+              mountPath: /run/secrets/dev-ssh-identity
               readOnly: true
             - name: dev-plugins
               mountPath: /run/secrets/plugins
@@ -75,9 +79,6 @@ spec:
             - name: buildkit-state
               mountPath: /var/lib/buildkit
       volumes:
-        - name: home
-          persistentVolumeClaim:
-            claimName: dev-home
         # Caches live on volumes that the cluster creates and deletes together with the pod
         - name: cache
           ephemeral:
@@ -102,11 +103,11 @@ spec:
             name: dev-buildkitd
         - name: ssh-authorized-keys
           secret:
-            secretName: dev-ssh
+            secretName: dev-ssh-authorized-keys
             optional: true
-        - name: dev-env
+        - name: ssh-identity
           secret:
-            secretName: dev-env
+            secretName: dev-ssh-identity
             optional: true
         - name: dev-plugins
           secret:

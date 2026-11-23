@@ -1,0 +1,474 @@
+# shellcheck shell=bash
+# Project Deployments, helper pods, the state volume, and SSH access to the project containers
+
+project_resource() {
+  echo "$PROJECT_PREFIX$1"
+}
+
+project_secret() {
+  echo "$PROJECT_PREFIX$1-secrets"
+}
+
+project_helper_pod() {
+  echo "$PROJECT_PREFIX$1-helper"
+}
+
+project_ssh_service() {
+  echo "$PROJECT_PREFIX$1-ssh"
+}
+
+# Print the path of the project root in the project container
+project_root() {
+  echo "$(user_home)/projects/$1"
+}
+
+# Print kubectl arguments that select the current side, as shell words for a cleanup command
+quoted_kubectl_command() {
+  local words="kubectl" arg
+  for arg in ${kube_args[@]+"${kube_args[@]}"} --namespace "$namespace"; do
+    words+=" $(shell_quote "$arg")"
+  done
+  echo "$words"
+}
+
+# ---------------------------------------------------------------------------
+# Shared namespace resources
+# ---------------------------------------------------------------------------
+
+ensure_state_volume() {
+  resource_exists persistentvolumeclaim "$STATE_PVC" && return 0
+  log "Creating the state volume $STATE_PVC"
+  jq --null-input --arg name "$STATE_PVC" --arg size "$STATE_PVC_SIZE" '{
+    apiVersion: "v1",
+    kind: "PersistentVolumeClaim",
+    metadata: {name: $name, labels: {"app.kubernetes.io/part-of": "dev", "app.kubernetes.io/component": "state"}},
+    spec: {accessModes: ["ReadWriteOnce"], resources: {requests: {storage: $size}}}
+  }' | kube apply --filename - >/dev/null
+}
+
+# Write a BuildKit configuration that pushes to the registry over plain HTTP
+# Build steps resolve names with at least one dot as absolute names first (see the dev pod dnsConfig).
+write_buildkitd_config() {
+  local path="$1"
+  {
+    echo "[dns]"
+    echo "  options = [\"ndots:1\"]"
+    echo
+    echo "[registry.\"$(registry_push_host)\"]"
+    echo "  http = true"
+  } >"$path"
+}
+
+ensure_buildkitd_config() {
+  ensure_work_dir
+  write_buildkitd_config "$work_dir/buildkitd.toml"
+  kube create configmap "$BUILDKITD_CONFIGMAP" --from-file "buildkitd.toml=$work_dir/buildkitd.toml" \
+    --dry-run=client --output json \
+    | jq '.metadata.labels = {"app.kubernetes.io/part-of": "dev"}' \
+    | kube apply --filename - >/dev/null
+}
+
+# Print the path of the default SSH public key, if one exists
+default_ssh_public_key() {
+  local algorithm path
+  # Default identity files of OpenSSH, in its order of preference
+  for algorithm in ed25519 ed25519_sk ecdsa ecdsa_sk rsa; do
+    path="$HOME/.ssh/id_$algorithm.pub"
+    if [[ -f "$path" ]]; then
+      echo "$path"
+      return
+    fi
+  done
+}
+
+apply_ssh_public_key() {
+  local path="$opt_ssh_public_key"
+  if [[ -z "$path" ]]; then
+    path="$(default_ssh_public_key)"
+  fi
+  if [[ -z "$path" ]]; then
+    if ! resource_exists secret "$SSH_AUTHORIZED_KEYS_SECRET"; then
+      warn "no SSH public key found. Use --ssh-public-key <path> to allow SSH connections."
+    fi
+    return
+  fi
+  [[ -f "$path" ]] || die "SSH public key not found: $path"
+  log "Authorizing SSH public key $path"
+  kube create secret generic "$SSH_AUTHORIZED_KEYS_SECRET" --from-file "authorized_keys=$path" --dry-run=client --output json \
+    | jq '.metadata.labels = {"app.kubernetes.io/part-of": "dev"}' \
+    | kube apply --filename - >/dev/null
+}
+
+# ---------------------------------------------------------------------------
+# Pod specs
+# ---------------------------------------------------------------------------
+
+# Print the names of the secrets that a project container mounts as env var directories, one per line
+project_env_secrets() {
+  local name="$1"
+  local config_secrets
+  config_secrets="$(project_definition "$name" | jq --raw-output '.secrets // [] | .[]')"
+  {
+    echo "$DEFAULT_ENV_SECRET"
+    local secret
+    for secret in $(mounted_env_secrets); do
+      echo "$secret"
+    done
+    project_secret "$name"
+    [[ -z "$config_secrets" ]] || printf '%s\n' "$config_secrets"
+  } | awk '!seen[$0]++'
+}
+
+# Print the pod spec of a project as JSON
+# Usage: project_pod_spec <name> workspace|helper
+# The helper variant has no BuildKit sidecar, no cache volume and no state volume. It registers the
+# dotfiles configuration, and then waits.
+project_pod_spec() {
+  local name="$1"
+  local variant="$2"
+  local home root
+  home="$(user_home)"
+  root="$(project_root "$name")"
+  local state_dirs=()
+  if [[ "$variant" == workspace ]]; then
+    local dir
+    for dir in $(persisted_state_dirs); do
+      state_dirs+=("$dir")
+    done
+  fi
+  local buildkitd_hash=""
+  if [[ "$variant" == workspace ]]; then
+    ensure_work_dir
+    write_buildkitd_config "$work_dir/buildkitd.toml"
+    buildkitd_hash="$(sha256sum <"$work_dir/buildkitd.toml" | cut -c1-16)"
+  fi
+  yq --output-format=json '.spec.template.spec' "$K8S_BASE_PATH/project/deployment.yaml" | jq \
+    --arg variant "$variant" \
+    --arg name "$name" \
+    --arg home "$home" \
+    --arg root "$root" \
+    --arg image "$(dev_image)" \
+    --arg node "$(setting node)" \
+    --arg node_label "$NODE_HOSTNAME_LABEL" \
+    --arg push_host "$(registry_push_host)" \
+    --arg pull_host "$(registry_pull_host)" \
+    --arg claim "$(project_resource "$name")" \
+    --arg state_claim "$STATE_PVC" \
+    --arg env_mount_dir "$ENV_MOUNT_DIR" \
+    --arg helper_ready "/tmp/dev-helper-ready" \
+    --arg entrypoint "$IMAGE_DOTFILES_PATH/container/entrypoint" \
+    --argjson definition "$(project_definition "$name")" \
+    --argjson state_dirs "$(printf '%s\n' ${state_dirs[@]+"${state_dirs[@]}"} | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')" \
+    --argjson secrets "$(project_env_secrets "$name" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')" \
+    '
+    def expand_home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
+    ($variant == "workspace") as $workspace
+    | ($secrets | to_entries | map({index: .key, secret: .value})) as $env_secrets
+    | .nodeSelector = {($node_label): $node}
+    | .initContainers[0].image = $image
+    | .initContainers[0].command += [$root, ($home + "/.cache")]
+    | .initContainers[0].volumeMounts = [{name: "project", mountPath: $root}]
+    | if $workspace then
+        .initContainers[0].command += (["/mnt/dev-state"] + ($state_dirs | map("/mnt/dev-state/" + .)))
+        | .initContainers[0].volumeMounts += [
+            {name: "cache", mountPath: ($home + "/.cache")},
+            {name: "state", mountPath: "/mnt/dev-state"}
+          ]
+      else
+        .initContainers[0].command |= .[:-1]
+      end
+    | .containers[0].image = $image
+    | .containers[0].env += [
+        {name: "DEV_REGISTRY_PUSH", value: $push_host},
+        {name: "DEV_REGISTRY_PULL", value: $pull_host},
+        {name: "DEV_PROJECT", value: $name},
+        {name: "DEV_PROJECT_ROOT", value: $root},
+        {name: "PNPM_CONFIG_STORE_DIR", value: ($root + "/.pnpm-store")}
+      ]
+      + (($definition.env // {}) | to_entries | map({name: .key, value: (.value | expand_home)}))
+    | .containers[0].volumeMounts += [{name: "project", mountPath: $root}]
+      + ($env_secrets | map({name: "env-\(.index)", mountPath: ($env_mount_dir + "/" + .secret), readOnly: true}))
+    | .volumes += [{name: "project", persistentVolumeClaim: {claimName: $claim}}]
+      + ($env_secrets | map({name: "env-\(.index)", secret: {secretName: .secret, optional: true}}))
+    | if $workspace then
+        .containers[0].volumeMounts += [{name: "cache", mountPath: ($home + "/.cache")}]
+          + ($state_dirs | map({name: "state", mountPath: ($home + "/.local/state/" + .), subPath: .}))
+        | .volumes += [{name: "state", persistentVolumeClaim: {claimName: $state_claim}}]
+      else
+        .containers |= map(select(.name == "dev"))
+        | .volumes |= map(select(.name as $volume | ["cache", "buildkit-state", "buildkitd-config"] | index($volume) | not))
+        | .containers[0].env |= map(select(.name as $env | ["DEV_BUILDKIT_ADDR", "BUILDX_BUILDER"] | index($env) | not))
+        | .containers[0].command = ["bash", "-c", ($entrypoint + " --setup-only && touch " + $helper_ready + " && exec sleep infinity")]
+        | .containers[0].readinessProbe = {exec: {command: ["test", "-f", $helper_ready]}, periodSeconds: 2}
+        | del(.containers[0].ports)
+        | .restartPolicy = "Never"
+        | .terminationGracePeriodSeconds = 0
+      end
+    ' | if [[ "$variant" == workspace ]]; then
+      jq --arg hash "$buildkitd_hash" '. as $spec | {spec: $spec, buildkitdHash: $hash}'
+    else
+      jq '{spec: .}'
+    fi
+}
+
+# Print the labels of the pods of a project as JSON
+project_pod_labels() {
+  local name="$1"
+  local component="$2"
+  jq --null-input --arg name "$name" --arg component "$component" --arg project_label "$PROJECT_LABEL" \
+    '{"app.kubernetes.io/part-of": "dev", "app.kubernetes.io/component": $component, ($project_label): $name}'
+}
+
+# Print the Deployment of a project as JSON
+project_deployment() {
+  local name="$1"
+  local replicas="$2"
+  project_pod_spec "$name" workspace | jq \
+    --arg name "$(project_resource "$name")" \
+    --argjson replicas "$replicas" \
+    --argjson labels "$(project_pod_labels "$name" workspace)" \
+    '{
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: {name: $name, labels: $labels},
+      spec: {
+        replicas: $replicas,
+        strategy: {type: "Recreate"},
+        selector: {matchLabels: $labels},
+        template: {
+          metadata: {labels: $labels, annotations: {"dev.buildkitd-config": .buildkitdHash}},
+          spec: .spec
+        }
+      }
+    }'
+}
+
+# Print the number of replicas of the Deployment of a project, or nothing if it does not exist
+project_replicas() {
+  kube get deployment "$(project_resource "$1")" --output 'jsonpath={.spec.replicas}' 2>/dev/null || true
+}
+
+# Return 0 if the project container runs: the Deployment has a replica, or a project container pod exists
+project_running() {
+  local name="$1"
+  local replicas
+  replicas="$(project_replicas "$name")"
+  [[ -n "$replicas" && "$replicas" != 0 ]] && return 0
+  [[ -n "$(kube get pods --selector "$PROJECT_LABEL=$name,app.kubernetes.io/component=workspace" --output name 2>/dev/null)" ]]
+}
+
+# Create or update the Deployment of a project
+apply_project_deployment() {
+  local name="$1"
+  local replicas="$2"
+  require_image
+  ensure_state_volume
+  ensure_buildkitd_config
+  project_deployment "$name" "$replicas" | kube apply --filename - >/dev/null
+}
+
+# Regenerate the Deployment of a project if it exists, with its current number of replicas
+# A running container restarts with the new config. A stopped container stays stopped.
+regenerate_project_deployment() {
+  local name="$1"
+  local replicas
+  replicas="$(project_replicas "$name")"
+  [[ -n "$replicas" ]] || return 0
+  log "Updating the Deployment of project $name"
+  apply_project_deployment "$name" "$replicas"
+}
+
+# Print the names of the projects that have a Deployment, one per line
+deployed_projects() {
+  kube get deployments --selector "$PROJECT_LABEL" \
+    --output "jsonpath={range .items[*]}{.metadata.labels.dev\.project}{\"\\n\"}{end}"
+}
+
+regenerate_all_project_deployments() {
+  local name
+  for name in $(deployed_projects); do
+    regenerate_project_deployment "$name"
+  done
+}
+
+wait_for_project_container() {
+  local name="$1"
+  log "Waiting for the project container of $name"
+  kube rollout status "deployment/$(project_resource "$name")" --timeout=10m >&2
+}
+
+# ---------------------------------------------------------------------------
+# Helper pods
+# ---------------------------------------------------------------------------
+
+# Create a pod from a spec, wait until it is ready, and delete it when the command exits
+# Usage: run_helper_pod <name> <labels-json> <spec-json>
+run_helper_pod() {
+  local pod="$1"
+  local labels="$2"
+  local spec="$3"
+  kube delete pod "$pod" --ignore-not-found --wait >/dev/null
+  add_cleanup "$(quoted_kubectl_command) delete pod $(shell_quote "$pod") --ignore-not-found --wait=false >/dev/null 2>&1"
+  jq --null-input --arg name "$pod" --argjson labels "$labels" --argjson spec "$spec" \
+    '{apiVersion: "v1", kind: "Pod", metadata: {name: $name, labels: $labels}, spec: $spec}' \
+    | kube apply --filename - >/dev/null
+  log "Waiting for the helper pod $pod on $(current_side)"
+  if ! kube wait --for=condition=Ready "pod/$pod" --timeout=10m >/dev/null; then
+    kube logs "pod/$pod" --all-containers --tail=20 >&2 || true
+    die "the helper pod $pod did not start"
+  fi
+}
+
+# Start the helper pod of a stopped project, and print its name
+start_project_helper() {
+  local name="$1"
+  require_image
+  local pod
+  pod="$(project_helper_pod "$name")"
+  run_helper_pod "$pod" "$(project_pod_labels "$name" helper)" "$(project_pod_spec "$name" helper | jq '.spec')"
+}
+
+# Start the helper pod that mounts the whole state volume at $STATE_HELPER_MOUNT
+start_state_helper() {
+  require_image
+  ensure_state_volume
+  local spec
+  spec="$(jq --null-input \
+    --arg image "$(dev_image)" \
+    --arg node "$(setting node)" \
+    --arg node_label "$NODE_HOSTNAME_LABEL" \
+    --arg claim "$STATE_PVC" \
+    --arg mount "$STATE_HELPER_MOUNT" \
+    '{
+      nodeSelector: {($node_label): $node},
+      restartPolicy: "Never",
+      terminationGracePeriodSeconds: 0,
+      initContainers: [{
+        name: "prepare-volumes",
+        image: $image,
+        securityContext: {runAsUser: 0},
+        command: ["sh", "-c", "chown \"$(stat -c %u:%g /opt/dotfiles)\" \"$1\"", "prepare-volumes", $mount],
+        volumeMounts: [{name: "state", mountPath: $mount}]
+      }],
+      containers: [{
+        name: "dev",
+        image: $image,
+        command: ["sleep", "infinity"],
+        volumeMounts: [{name: "state", mountPath: $mount}]
+      }],
+      volumes: [{name: "state", persistentVolumeClaim: {claimName: $claim}}]
+    }')"
+  run_helper_pod "$STATE_HELPER_POD" '{"app.kubernetes.io/part-of": "dev", "app.kubernetes.io/component": "helper"}' "$spec"
+}
+
+# ---------------------------------------------------------------------------
+# SSH access
+# ---------------------------------------------------------------------------
+
+apply_project_ssh_service() {
+  local name="$1"
+  local port service
+  port="$(setting "ssh-port.$name")"
+  service="$(project_ssh_service "$name")"
+  if [[ -z "$port" || "$port" == 0 ]]; then
+    kube delete service "$service" --ignore-not-found >/dev/null
+    return
+  fi
+  jq --null-input \
+    --arg name "$service" \
+    --argjson port "$port" \
+    --argjson target "$SSHD_PORT" \
+    --argjson labels "$(project_pod_labels "$name" workspace)" \
+    '{
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: {name: $name, labels: $labels},
+      spec: {type: "LoadBalancer", selector: $labels, ports: [{name: "ssh", port: $port, targetPort: $target}]}
+    }' | kube apply --filename - >/dev/null
+  log "SSH server of $name exposed on port $port of the cluster load balancer"
+}
+
+# Print a path that survives tool upgrades, for an executable in a versioned install directory
+# If an ancestor directory has a sibling "latest" link to that ancestor (as mise creates for tools
+# that use the latest version), the path goes through the link instead.
+# Example: .../installs/kubectl/1.37.2/kubectl becomes .../installs/kubectl/latest/kubectl
+version_independent_path() {
+  local path="$1"
+  local dir="${path%/*}"
+  local suffix="${path##*/}"
+  while [[ -n "$dir" && "$dir" != / ]]; do
+    local latest="${dir%/*}/latest"
+    if [[ -L "$latest" && "$(realpath "$latest")" == "$(realpath "$dir")" && "$latest" != "$dir" ]]; then
+      echo "$latest/$suffix"
+      return
+    fi
+    suffix="${dir##*/}/$suffix"
+    dir="${dir%/*}"
+  done
+  echo "$path"
+}
+
+ssh_host_alias() {
+  echo "$1.$namespace.$(dns_label "$(resolve_context)").k8s"
+}
+
+register_ssh_host() {
+  local name="$1"
+  local alias proxy_command kubectl_path kubeconfig_value context_name
+  alias="$(ssh_host_alias "$name")"
+  context_name="$(resolve_context)"
+  kubectl_path="$(version_independent_path "$(command -v kubectl)")"
+  kubeconfig_value="$(resolve_kubeconfig)"
+  proxy_command="env"
+  if [[ -n "$kubeconfig_value" ]]; then
+    proxy_command+=" KUBECONFIG=$(shell_quote "$kubeconfig_value")"
+  fi
+  proxy_command+=" DEV_KUBECTL=$(shell_quote "$kubectl_path")"
+  proxy_command+=" $(shell_quote "$DEV_SCRIPT_PATH") project proxy $(shell_quote "$name")"
+  proxy_command+=" --context $(shell_quote "$context_name") --namespace $(shell_quote "$namespace")"
+  # ssh expands % tokens in ProxyCommand
+  proxy_command="${proxy_command//%/%%}"
+  local clipboard_options=()
+  if [[ "$(uname)" == Darwin ]]; then
+    local kind
+    for kind in copy paste; do
+      clipboard_options+=(--option "RemoteForward=$CLIPBOARD_REMOTE_PREFIX-$kind.sock $CLIPBOARD_DIR/$kind.sock")
+    done
+    clipboard_options+=(--option StreamLocalBindUnlink=yes --option ExitOnForwardFailure=no)
+  fi
+  "$DOTFILES_PATH/bin/ssh-hosts" add "$alias" \
+    --proxy-command "$proxy_command" \
+    --user "$(setting username)" \
+    --option ServerAliveInterval=30 \
+    ${clipboard_options[@]+"${clipboard_options[@]}"}
+}
+
+unregister_ssh_host() {
+  local alias
+  alias="$(ssh_host_alias "$1")"
+  if "$DOTFILES_PATH/bin/ssh-hosts" list | cut -f1 | grep -qxF "$alias"; then
+    "$DOTFILES_PATH/bin/ssh-hosts" remove "$alias"
+  fi
+}
+
+# Serve the macOS clipboard on the Unix sockets that SSH forwards into the dev container
+# Each socket runs pbcopy or pbpaste per connection. The servers keep running after SSH exits, and
+# later connections reuse them.
+start_clipboard_servers() {
+  [[ "$(uname)" == Darwin ]] || return 0
+  command -v socat >/dev/null || return 0
+  mkdir -p "$CLIPBOARD_DIR"
+  chmod 700 "$CLIPBOARD_DIR"
+  local kind pid_file
+  for kind in copy paste; do
+    pid_file="$CLIPBOARD_DIR/$kind.pid"
+    if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+      continue
+    fi
+    # Detach from stdin and stdout, which carry the SSH connection
+    LANG="${LANG:-en_US.UTF-8}" nohup socat \
+      "UNIX-LISTEN:$CLIPBOARD_DIR/$kind.sock,fork,unlink-early,mode=600" \
+      "EXEC:/usr/bin/pb$kind" </dev/null >/dev/null 2>&1 &
+    echo $! >"$pid_file"
+  done
+}

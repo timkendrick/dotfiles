@@ -1,0 +1,36 @@
+# shellcheck shell=bash
+# Constants of the dev command. DOTFILES_PATH must be set.
+
+DEV_SCRIPT_PATH="$DOTFILES_PATH/bin/dev"
+LIB_PATH="$DOTFILES_PATH/lib/dev"
+K8S_BASE_PATH="$DOTFILES_PATH/container/k8s"
+DOCKERFILE_PATH="container/Dockerfile"
+STRATEGIES_PATH="$DOTFILES_PATH/config/dev/merge-strategies"
+ADAPTERS_PATH="$DOTFILES_PATH/config/dev/vcs-adapters"
+STATE_CONFIG_PATH="$DOTFILES_PATH/config/dev/state"
+# Path of the dotfiles in the dev container image
+IMAGE_DOTFILES_PATH="/opt/dotfiles"
+SETTINGS_CONFIGMAP="dev-settings"
+SSH_AUTHORIZED_KEYS_SECRET="dev-ssh-authorized-keys"
+SSH_IDENTITY_SECRET="dev-ssh-identity"
+DEFAULT_ENV_SECRET="dev-env"
+PLUGINS_SECRET="dev-plugins"
+BUILDKITD_CONFIGMAP="dev-buildkitd"
+STATE_PVC="dev-state"
+STATE_PVC_SIZE="128Mi"
+STATE_HELPER_POD="dev-state-helper"
+STATE_HELPER_MOUNT="/state"
+PROJECT_PREFIX="dev-project-"
+PROJECT_LABEL="dev.project"
+CONFIRMATION_TIMEOUT=10
+BACKUP_FORMAT_VERSION=2
+ENV_MOUNT_DIR="/run/secrets/env"
+DEFAULT_REGISTRY_PORT=5000
+REGISTRY_CONFIG_PATH="/etc/distribution/config.yml"
+SSHD_PORT=2222
+PART_OF_LABEL="app.kubernetes.io/part-of=dev"
+NODE_HOSTNAME_LABEL="kubernetes.io/hostname"
+# Local directory of the sockets that serve the macOS clipboard to the dev container over SSH
+CLIPBOARD_DIR="$HOME/.cache/dev/clipboard"
+# Paths of the forwarded clipboard sockets in the dev container (container/bin/pbcopy and container/bin/pbpaste use them)
+CLIPBOARD_REMOTE_PREFIX="/tmp/dev-clipboard"

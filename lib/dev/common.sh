@@ -1,8 +1,22 @@
 # shellcheck shell=bash
-# Shared helpers: logging, Kubernetes access and namespace settings
+# Shared helpers: logging, cleanup, Kubernetes access, sides, settings and secrets
+
+# Separators of the records that the pod script and the merge engine exchange
+# Paths that contain these characters are not supported.
+RS=$'\036'
+US=$'\037'
 
 log() {
   echo "[dev] $*" >&2
+}
+
+warn() {
+  log "Warning: $*"
+}
+
+die() {
+  log "Error: $*"
+  exit 1
 }
 
 # Warn that data is about to be deleted, and wait for the user to abort with Ctrl+C
@@ -16,11 +30,6 @@ confirm_deletion() {
     log "Warning: $message. Press Ctrl+C within $CONFIRMATION_TIMEOUT seconds to abort."
     sleep "$CONFIRMATION_TIMEOUT"
   fi
-}
-
-die() {
-  log "Error: $*"
-  exit 1
 }
 
 # Print a string as a DNS label: lowercase letters, digits and hyphens
@@ -47,6 +56,45 @@ json_string() {
 
 is_valid_env_name() {
   [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+}
+
+# Return 0 if a comma-separated list contains a value
+list_contains() {
+  [[ ",$1," == *",$2,"* ]]
+}
+
+base64_encode() {
+  base64 | tr -d '\n'
+}
+
+# ---------------------------------------------------------------------------
+# Cleanup
+# ---------------------------------------------------------------------------
+
+cleanup_commands=()
+# Private temporary directory of the current command, removed on exit
+work_dir=""
+
+# Run a command when the script exits, including on an error or an interrupt
+# Commands run in reverse order of registration.
+add_cleanup() {
+  cleanup_commands+=("$1")
+}
+
+run_cleanup() {
+  local index
+  for ((index = ${#cleanup_commands[@]} - 1; index >= 0; index--)); do
+    eval "${cleanup_commands[$index]}" || true
+  done
+  cleanup_commands=()
+}
+
+# Create the private temporary directory of the current command, if it does not exist yet
+ensure_work_dir() {
+  [[ -z "$work_dir" ]] || return 0
+  work_dir="$(mktemp -d)"
+  chmod 700 "$work_dir"
+  add_cleanup 'rm -rf "$work_dir"'
 }
 
 # ---------------------------------------------------------------------------
@@ -97,11 +145,48 @@ resource_exists() {
   kube get "$@" >/dev/null 2>&1
 }
 
+# Return 0 if a resource has the label that dev adds to the resources that it creates
+is_dev_resource() {
+  local value
+  value="$(kube get "$@" --output 'jsonpath={.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null)" || return 1
+  [[ "$value" == dev ]]
+}
+
+# ---------------------------------------------------------------------------
+# Sides
+# ---------------------------------------------------------------------------
+
+# Make a side (<context>[/<namespace>]) the target of the following Kubernetes calls
+# The namespace defaults to the namespace of the global options.
+select_side() {
+  local side="$1"
+  [[ -n "$side" ]] || die "missing side"
+  local side_context="${side%%/*}"
+  local side_namespace="$default_namespace"
+  if [[ "$side" == */* ]]; then
+    side_namespace="${side#*/}"
+  fi
+  [[ -n "$side_context" && -n "$side_namespace" && "$side_namespace" != */* ]] \
+    || die "invalid side: $side (expected <context>[/<namespace>])"
+  context="$side_context"
+  namespace="$side_namespace"
+  kube_args=()
+  [[ -n "$kubeconfig" ]] && kube_args+=(--kubeconfig "$kubeconfig")
+  kube_args+=(--context "$context")
+  load_settings
+}
+
+# Print the name of the current side
+current_side() {
+  echo "$(resolve_context)/$namespace"
+}
+
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
 
 settings_json='{}'
+username=""
 
 load_settings() {
   settings_json="$(kube get configmap "$SETTINGS_CONFIGMAP" --output json 2>/dev/null | jq '.data // {}')" || settings_json='{}'
@@ -114,6 +199,10 @@ setting() {
 
 set_setting() {
   settings_json="$(jq --arg key "$1" --arg value "$2" '.[$key] = $value' <<<"$settings_json")"
+}
+
+unset_setting() {
+  settings_json="$(jq --arg key "$1" 'del(.[$key])' <<<"$settings_json")"
 }
 
 save_settings() {
@@ -130,29 +219,36 @@ save_settings() {
 
 # Resolve the node, registry port and user name from the options, the stored settings and the cluster
 resolve_placement() {
-  if [[ -z "$opt_node" ]]; then
-    opt_node="$(setting node)"
+  local node="$opt_node"
+  if [[ -z "$node" ]]; then
+    node="$(setting node)"
   fi
-  if [[ -z "$opt_node" ]]; then
+  if [[ -z "$node" ]]; then
     local nodes
     nodes="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get nodes --output name)"
     if [[ "$(printf '%s\n' "$nodes" | grep -c .)" -ne 1 ]]; then
       die "the cluster has several nodes: select one with --node <name>"
     fi
-    opt_node="${nodes#node/}"
+    node="${nodes#node/}"
   fi
-  if [[ -z "$opt_registry_port" ]]; then
-    opt_registry_port="$(setting registry-port)"
+  local port="$opt_registry_port"
+  if [[ -z "$port" ]]; then
+    port="$(setting registry-port)"
   fi
-  opt_registry_port="${opt_registry_port:-$DEFAULT_REGISTRY_PORT}"
-  [[ "$opt_registry_port" =~ ^[0-9]+$ ]] || die "invalid registry port: $opt_registry_port"
+  port="${port:-$DEFAULT_REGISTRY_PORT}"
+  [[ "$port" =~ ^[0-9]+$ ]] || die "invalid registry port: $port"
   username="$(setting username)"
   if [[ -z "$username" ]]; then
     username="$(dns_label "$(whoami)")"
   fi
-  set_setting node "$opt_node"
-  set_setting registry-port "$opt_registry_port"
+  set_setting node "$node"
+  set_setting registry-port "$port"
   set_setting username "$username"
+}
+
+# Exit with an error unless the namespace has a built image
+require_image() {
+  [[ -n "$(setting image-tag)" ]] || die "no image has been built in namespace $namespace of $(resolve_context): run \"dev build\" first"
 }
 
 registry_push_host() {
@@ -163,8 +259,47 @@ registry_pull_host() {
   echo "localhost:$(setting registry-port)"
 }
 
+# Print the dev image that the last build pushed, as the node pulls it
+dev_image() {
+  echo "$(registry_pull_host)/dev:$(setting image-tag)"
+}
+
 # Print the space-separated names of the secrets that "dev env mount" added
 mounted_env_secrets() {
   setting env-secrets
 }
 
+# The home directory matches the macOS home directory path, so that tools that key state by absolute path see the same paths on both machines
+user_home() {
+  echo "/Users/$(setting username)"
+}
+
+# ---------------------------------------------------------------------------
+# Secrets
+# ---------------------------------------------------------------------------
+
+# Print the JSON data of a secret, or an empty object if the secret does not exist
+secret_data() {
+  kube get secret "$1" --output json 2>/dev/null | jq '.data // {}' || echo '{}'
+}
+
+# Replace the data of a secret with the given base64-encoded JSON object, creating the secret if needed
+# Usage: write_secret_data <secret> <data> [<label>=<value>...]
+write_secret_data() {
+  local secret="$1"
+  local data="$2"
+  shift 2
+  local labels='{"app.kubernetes.io/part-of": "dev"}' label
+  for label in "$@"; do
+    labels="$(jq --arg key "${label%%=*}" --arg value "${label#*=}" '.[$key] = $value' <<<"$labels")"
+  done
+  local existing
+  if existing="$(kube get secret "$secret" --output json 2>/dev/null)"; then
+    jq --argjson data "$data" --argjson labels "$labels" '.data = $data | .metadata.labels += $labels' <<<"$existing" \
+      | kube replace --filename - >/dev/null
+  else
+    jq --null-input --arg name "$secret" --argjson data "$data" --argjson labels "$labels" \
+      '{apiVersion: "v1", kind: "Secret", type: "Opaque", metadata: {name: $name, labels: $labels}, data: $data}' \
+      | kube create --filename - >/dev/null
+  fi
+}
