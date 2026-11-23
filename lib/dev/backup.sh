@@ -215,6 +215,7 @@ cmd_project_backup_create() {
   printf '%s\n' "$source_files" >"$archive_dir/files.rules"
   printf '%s\n' "$source_secret" >"$archive_dir/secret.json"
   printf '%s\n' "$source_ssh_identity" >"$archive_dir/ssh-identity.json"
+  printf '%s\n' "$source_ssh_authorized_keys" >"$archive_dir/ssh-authorized-keys.json"
   cp "$work_dir/manifests" "$archive_dir/manifests"
   jq --null-input \
     --argjson version "$BACKUP_FORMAT_VERSION" \
@@ -232,7 +233,7 @@ cmd_project_backup_create() {
     -- checkout_vcs_args "$source_definition"
   engine_print_plan handoff
   engine_apply_side right "$snapshot"
-  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml files.rules secret.json ssh-identity.json manifests files
+  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml files.rules secret.json ssh-identity.json ssh-authorized-keys.json manifests files
 }
 
 cmd_project_backup_restore() {
@@ -244,10 +245,10 @@ cmd_project_backup_restore() {
   local archive_dir="$work_dir/archive"
   read_backup_archive "$path" "$archive_dir" project
   local file
-  for file in project.yaml files.rules secret.json ssh-identity.json manifests; do
+  for file in project.yaml files.rules secret.json ssh-identity.json ssh-authorized-keys.json manifests; do
     [[ -f "$archive_dir/$file" ]] || die "$path has no $file"
   done
-  for file in secret.json ssh-identity.json; do
+  for file in secret.json ssh-identity.json ssh-authorized-keys.json; do
     jq --exit-status 'type == "object"' "$archive_dir/$file" >/dev/null || die "$path has an invalid $file"
   done
   jq --exit-status 'has("id") and has("id.pub")' "$archive_dir/ssh-identity.json" >/dev/null \
@@ -259,6 +260,7 @@ cmd_project_backup_restore() {
   source_definition="$(printf '%s\n' "$source_project_yaml" | yaml_to_json)"
   source_secret="$(cat "$archive_dir/secret.json")"
   source_ssh_identity="$(cat "$archive_dir/ssh-identity.json")"
+  source_ssh_authorized_keys="$(cat "$archive_dir/ssh-authorized-keys.json")"
   source_size="$(jq --raw-output '.storage' "$archive_dir/manifest.json")"
   cp "$archive_dir/manifests" "$work_dir/manifests"
 

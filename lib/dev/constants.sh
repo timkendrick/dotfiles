@@ -11,7 +11,6 @@ STATE_CONFIG_PATH="$DOTFILES_PATH/config/dev/state"
 # Path of the dotfiles in the dev container image
 IMAGE_DOTFILES_PATH="/opt/dotfiles"
 SETTINGS_CONFIGMAP="dev-settings"
-SSH_AUTHORIZED_KEYS_SECRET="dev-ssh-authorized-keys"
 DEFAULT_ENV_SECRET="dev-env"
 PLUGINS_SECRET="dev-plugins"
 BUILDKITD_CONFIGMAP="dev-buildkitd"

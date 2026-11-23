@@ -103,7 +103,7 @@ spec:
             name: dev-buildkitd
         - name: ssh-authorized-keys
           secret:
-            secretName: dev-ssh-authorized-keys
+            secretName: ssh-authorized-keys
             optional: true
         - name: ssh-identity
           secret:

@@ -13,6 +13,10 @@ project_ssh_identity_secret() {
   echo "$PROJECT_PREFIX$1-ssh-identity"
 }
 
+project_ssh_authorized_keys_secret() {
+  echo "$PROJECT_PREFIX$1-ssh-authorized-keys"
+}
+
 project_helper_pod() {
   echo "$PROJECT_PREFIX$1-helper"
 }
@@ -72,37 +76,6 @@ ensure_buildkitd_config() {
     | kube apply --filename - >/dev/null
 }
 
-# Print the path of the default SSH public key, if one exists
-default_ssh_public_key() {
-  local algorithm path
-  # Default identity files of OpenSSH, in its order of preference
-  for algorithm in ed25519 ed25519_sk ecdsa ecdsa_sk rsa; do
-    path="$HOME/.ssh/id_$algorithm.pub"
-    if [[ -f "$path" ]]; then
-      echo "$path"
-      return
-    fi
-  done
-}
-
-apply_ssh_public_key() {
-  local path="$opt_ssh_public_key"
-  if [[ -z "$path" ]]; then
-    path="$(default_ssh_public_key)"
-  fi
-  if [[ -z "$path" ]]; then
-    if ! resource_exists secret "$SSH_AUTHORIZED_KEYS_SECRET"; then
-      warn "no SSH public key found. Use --ssh-public-key <path> to allow SSH connections."
-    fi
-    return
-  fi
-  [[ -f "$path" ]] || die "SSH public key not found: $path"
-  log "Authorizing SSH public key $path"
-  kube create secret generic "$SSH_AUTHORIZED_KEYS_SECRET" --from-file "authorized_keys=$path" --dry-run=client --output json \
-    | jq '.metadata.labels = {"app.kubernetes.io/part-of": "dev"}' \
-    | kube apply --filename - >/dev/null
-}
-
 # ---------------------------------------------------------------------------
 # Pod specs
 # ---------------------------------------------------------------------------
@@ -158,6 +131,7 @@ project_pod_spec() {
     --arg pull_host "$(registry_pull_host)" \
     --arg claim "$(project_resource "$name")" \
     --arg ssh_identity_secret "$(project_ssh_identity_secret "$name")" \
+    --arg ssh_authorized_keys_secret "$(project_ssh_authorized_keys_secret "$name")" \
     --arg state_claim "$STATE_PVC" \
     --arg env_mount_dir "$ENV_MOUNT_DIR" \
     --arg helper_ready "/tmp/dev-helper-ready" \
@@ -192,7 +166,11 @@ project_pod_spec() {
       + (($definition.env // {}) | to_entries | map({name: .key, value: (.value | expand_home)}))
     | .containers[0].volumeMounts += [{name: "project", mountPath: $root}]
       + ($env_secrets | map({name: "env-\(.index)", mountPath: ($env_mount_dir + "/" + .secret), readOnly: true}))
-    | .volumes |= map(if .name == "ssh-identity" then .secret.secretName = $ssh_identity_secret else . end)
+    | .volumes |= map(
+        if .name == "ssh-identity" then .secret.secretName = $ssh_identity_secret
+        elif .name == "ssh-authorized-keys" then .secret.secretName = $ssh_authorized_keys_secret
+        else . end
+      )
     | .volumes += [{name: "project", persistentVolumeClaim: {claimName: $claim}}]
       + ($env_secrets | map({name: "env-\(.index)", secret: {secretName: .secret, optional: true}}))
     | if $workspace then

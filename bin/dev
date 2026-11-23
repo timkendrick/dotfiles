@@ -34,8 +34,8 @@ Namespace commands:
   status                     Show the settings, the projects, the state volume and the registry tags
   reset [--yes]              Delete all projects, the state volume, and the env and plugin secrets.
                              Mounted secrets are deleted only if dev created them.
-  destroy [--yes]            Delete everything that reset deletes, plus the registry, the settings,
-                             the SSH login keys and the SSH host entries
+  destroy [--yes]            Delete everything that reset deletes, plus the registry, the settings
+                             and the SSH host entries
   env <subcommand> [--project <name>]
                              Manage the secrets that provide env vars to the project containers
       list                     List the mounted secrets and their keys (values are not shown)
@@ -62,11 +62,14 @@ Namespace commands:
       --yes                    Do not wait $CONFIRMATION_TIMEOUT seconds for Ctrl+C before deleting data
 
 Project commands:
-  project create <name> --storage <size> [--template <file>]
+  project create <name> --storage <size> [--template <file>] [--ssh-authorized-key <file>]
                              Create a project with a volume of <size> (e.g. 50Gi). The template is a
                              YAML file with the keys "project" and "files". \${PROJECT_NAME} and
                              \${PROJECT_DIR} in the template are replaced.
                              Generate the SSH identity of the project and print its public key.
+      --ssh-authorized-key <file>
+                               Public key that may log in to the project containers
+                               (default: ~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub)
   project list               List the projects
   project show <name>        Print the project config
   project edit <name> [--files]
@@ -75,8 +78,6 @@ Project commands:
                              Delete the project resources
   project start <name> [options]
                              Start the project container, or apply changed settings to it
-      --ssh-public-key <path>  Public key for SSH login
-                               (default: ~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub)
       --ssh-port <port>        Expose the SSH server on <port> through a LoadBalancer service.
                                Set to 0 to remove the service.
       --node, --registry-port  Same as for build
@@ -94,6 +95,12 @@ Project commands:
       rotate <project>         Replace the key with a new key and print its public key
       set <project> <file>     Replace the key with an existing private key without a passphrase
       show <project>           Print the public key
+  project ssh-authorized-key <subcommand> <project>
+                             Manage the public keys that may log in to the project containers
+      add <project> <file>     Authorize the public key in <file>
+      remove <project> <fingerprint>
+                               Remove the key with <fingerprint> (as "list" prints it)
+      list <project>           Print the fingerprint, the type and the comment of each key
   project hook <hook> <project> [<workspace>...]
                              Run a hook (sync) in all workspaces, or in the listed workspaces
   project checkout add <project> <path> --vcs <vcs> --url <url> [--overwrite]
@@ -188,7 +195,7 @@ opt_registry_port=""
 opt_retain_builder=false
 opt_prune=false
 opt_dry_run=false
-opt_ssh_public_key=""
+opt_ssh_authorized_key=""
 opt_ssh_port=""
 opt_container="dev"
 opt_follow=false
@@ -229,10 +236,10 @@ command_options() {
     "env "*) echo "--secret --project --replace" ;;
     "backup create") echo "--overwrite" ;;
     "backup restore") echo "--force --yes --node" ;;
-    "project create") echo "--storage --template" ;;
+    "project create") echo "--storage --template --ssh-authorized-key" ;;
     "project edit") echo "--files" ;;
     "project delete") echo "--keep-volume --yes" ;;
-    "project start") echo "--ssh-public-key --ssh-port --node --registry-port" ;;
+    "project start") echo "--ssh-port --node --registry-port" ;;
     "project port-forward") echo "--address" ;;
     "project logs") echo "--container --follow" ;;
     "project checkout add") echo "--vcs --url --overwrite" ;;
@@ -256,7 +263,7 @@ command_word_count() {
     registry|env|plugins|backup|state) echo 2 ;;
     project)
       case "${positionals[1]:-}" in
-        backup|checkout|ssh-identity) echo 3 ;;
+        backup|checkout|ssh-identity|ssh-authorized-key) echo 3 ;;
         *) echo 2 ;;
       esac
       ;;
@@ -273,7 +280,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-public-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
@@ -281,7 +288,7 @@ while [[ $# -gt 0 ]]; do
         --namespace) namespace="$2"; namespace_from_option=true ;;
         --node) opt_node="$2" ;;
         --registry-port) opt_registry_port="$2" ;;
-        --ssh-public-key) opt_ssh_public_key="$2" ;;
+        --ssh-authorized-key) opt_ssh_authorized_key="$2" ;;
         --ssh-port) opt_ssh_port="$2" ;;
         --container) opt_container="$2" ;;
         --secret) opt_secret="$2" ;;
@@ -395,6 +402,9 @@ case "$command_key" in
   "project ssh-identity rotate") expect_args 1 1; cmd_project_ssh_identity_rotate "${args[0]}" ;;
   "project ssh-identity set") expect_args 2 2; cmd_project_ssh_identity_set "${args[@]}" ;;
   "project ssh-identity show") expect_args 1 1; cmd_project_ssh_identity_show "${args[0]}" ;;
+  "project ssh-authorized-key add") expect_args 2 2; cmd_project_ssh_authorized_key_add "${args[@]}" ;;
+  "project ssh-authorized-key remove") expect_args 2 2; cmd_project_ssh_authorized_key_remove "${args[@]}" ;;
+  "project ssh-authorized-key list") expect_args 1 1; cmd_project_ssh_authorized_key_list "${args[0]}" ;;
   "project checkout add") expect_args 2 2; cmd_checkout_add "${args[@]}" ;;
   "project checkout adopt") expect_args 2 2; cmd_checkout_adopt "${args[@]}" ;;
   "project checkout remove") expect_args 2 2; cmd_checkout_remove "${args[@]}" ;;

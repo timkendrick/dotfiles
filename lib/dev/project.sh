@@ -230,11 +230,21 @@ cmd_project_create() {
     files="$(yq '.files // ""' <<<"$template")"
   fi
   validate_project_config "$name" "$project_yaml" "$files"
+  local authorized_key_path="${opt_ssh_authorized_key:-$(default_ssh_public_key)}" authorized_key=""
+  if [[ -n "$authorized_key_path" ]]; then
+    authorized_key="$(read_public_key_file "$authorized_key_path")"
+  fi
 
   ensure_namespace
   log "Creating project $name with a $opt_storage volume"
   create_project_volume "$name" "$opt_storage"
   write_project_config "$name" "$project_yaml" "$files"
+  write_project_authorized_keys "$name" "$authorized_key"
+  if [[ -n "$authorized_key" ]]; then
+    log "Authorized $authorized_key_path for SSH logins"
+  else
+    warn "no SSH public key found in ~/.ssh: SSH logins fail until you run \"dev project ssh-authorized-key add $name <file>\""
+  fi
   generate_project_ssh_identity "$name"
   log_new_ssh_identity "$name"
   log "Run \"dev project start $name\" to start the project container"
@@ -358,7 +368,8 @@ cmd_project_delete() {
   kube delete deployment "$(project_resource "$name")" --ignore-not-found --wait >&2
   kube delete pod "$(project_helper_pod "$name")" --ignore-not-found --wait=false >&2
   kube delete service "$(project_ssh_service "$name")" --ignore-not-found >&2
-  kube delete secret "$(project_secret "$name")" "$(project_ssh_identity_secret "$name")" --ignore-not-found >&2
+  kube delete secret "$(project_secret "$name")" "$(project_ssh_identity_secret "$name")" \
+    "$(project_ssh_authorized_keys_secret "$name")" --ignore-not-found >&2
   kube delete configmap "$(project_resource "$name")" --ignore-not-found >&2
   if [[ "$opt_keep_volume" == false ]]; then
     kube delete persistentvolumeclaim "$(project_resource "$name")" --ignore-not-found --wait >&2
@@ -398,7 +409,6 @@ cmd_project_start() {
   if ! registry_tags | grep -qxF "$tag"; then
     die "the registry does not contain dev:$tag (the registry loses its images when it restarts): run \"dev build\""
   fi
-  apply_ssh_public_key
   apply_project_deployment "$name" 1
   apply_project_ssh_service "$name"
   wait_for_project_container "$name"

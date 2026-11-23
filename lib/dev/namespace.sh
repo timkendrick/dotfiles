@@ -54,16 +54,15 @@ remove_user_data() {
 }
 
 remove_infrastructure() {
-  log "Deleting the registry, the SSH keys and the settings"
+  log "Deleting the registry and the settings"
   kube delete deployment/registry service/registry --ignore-not-found --wait >&2
-  kube delete secret "$SSH_AUTHORIZED_KEYS_SECRET" --ignore-not-found >&2
   kube delete configmap --selector "$PART_OF_LABEL" >&2
 }
 
 cmd_reset() {
   confirm_deletion "This will permanently delete all projects, the state volume and the env and plugin secrets of namespace $namespace"
   remove_user_data
-  log "The registry, the settings and the SSH keys remain"
+  log "The registry and the settings remain"
 }
 
 cmd_destroy() {

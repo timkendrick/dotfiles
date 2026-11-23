@@ -299,6 +299,7 @@ source_files=""
 source_definition=""
 source_secret=""
 source_ssh_identity=""
+source_ssh_authorized_keys=""
 source_size=""
 source_endpoint=""
 
@@ -315,6 +316,7 @@ read_project_source() {
   source_secret="$(secret_data "$(project_secret "$name")")"
   require_project_ssh_identity "$name"
   source_ssh_identity="$(secret_data "$(project_ssh_identity_secret "$name")")"
+  source_ssh_authorized_keys="$(secret_data "$(project_ssh_authorized_keys_secret "$name")")"
   source_size="$(project_volume_size "$name")"
   [[ -n "$source_size" ]] || die "project $name has no volume on $label"
   open_stopped_project_endpoint "$name" source_endpoint
@@ -362,6 +364,7 @@ write_project_target() {
   write_project_config "$name" "$source_project_yaml" "$source_files"
   write_project_secret "$name" "$source_secret"
   write_secret_data "$(project_ssh_identity_secret "$name")" "$source_ssh_identity" "$PROJECT_LABEL=$name"
+  write_secret_data "$(project_ssh_authorized_keys_secret "$name")" "$source_ssh_authorized_keys" "$PROJECT_LABEL=$name"
   if [[ -z "$(project_volume_size "$name")" ]]; then
     log "Creating the volume of $name with $source_size"
     create_project_volume "$name" "$source_size"
