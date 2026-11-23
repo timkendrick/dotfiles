@@ -100,6 +100,7 @@ project_yaml_errors() {
       end;
     def check_path(where):
       if type != "string" then ["\(where): expected a string"]
+      elif . == "." then []
       elif . == "" or startswith("/") or endswith("/") or (split("/") | any(. == "" or . == "." or . == ".." or . == ".git" or . == ".jj"))
       then ["\(where): expected a relative path without empty, \".\", \"..\", \".git\" or \".jj\" components"]
       else [] end;
@@ -139,6 +140,9 @@ project_yaml_errors() {
                   + (if $checkout | has("hooks") then $checkout.hooks | check_hooks("\($where).hooks") else [] end)
                 end
             ) | add // [])
+            + ([.checkouts[] | objects | .path | strings] as $paths
+              | if ($paths | index(".")) != null and (.checkouts | length) > 1
+                then ["checkouts: a checkout at \".\" (the project root) must be the only checkout"] else [] end)
             + ([.checkouts[] | objects | .path | strings] as $paths
               | [range(0; $paths | length) as $i | range(0; $paths | length) as $j
                 | select($i < $j)

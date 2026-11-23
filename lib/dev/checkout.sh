@@ -118,14 +118,21 @@ cmd_checkout_add() {
   local endpoint root state
   open_project_endpoint "$name" endpoint
   root="$(endpoint_root "$endpoint")"
-  state="$(endpoint_exec "$endpoint" path-state "$root" "$path")"
-  if [[ "$state" == nonempty ]]; then
-    [[ "$opt_overwrite" == true ]] || die "$path exists and is not empty: use --overwrite to replace it"
-    log "Deleting $path"
-    endpoint_exec "$endpoint" remove "$root" "$path"
+  if [[ "$path" == . ]]; then
+    [[ "$opt_overwrite" == false ]] || die "--overwrite does not apply to a checkout at \".\" (the project root)"
+    if endpoint_exec "$endpoint" detect "$root" . | grep -qxF "$opt_vcs"; then
+      die "the project root is already a $opt_vcs repository: use \"dev project checkout adopt $name .\" instead"
+    fi
+  else
+    state="$(endpoint_exec "$endpoint" path-state "$root" "$path")"
+    if [[ "$state" == nonempty ]]; then
+      [[ "$opt_overwrite" == true ]] || die "$path exists and is not empty: use --overwrite to replace it"
+      log "Deleting $path"
+      endpoint_exec "$endpoint" remove "$root" "$path"
+    fi
   fi
   log "Cloning $opt_url into $path"
-  endpoint_exec "$endpoint" adapter "$opt_vcs" clone "$opt_url" "$root/$path"
+  endpoint_exec "$endpoint" clone "$root" "$path" "$opt_vcs" "$opt_url" || die "cannot clone $opt_url into $path"
   store_project_yaml "$name" "$project_yaml"
   log "Added checkout $path to $name"
 
@@ -183,14 +190,23 @@ cmd_checkout_remove() {
   local name="$1"
   local path="$2"
   require_project "$name"
-  require_checkout "$(project_definition "$name")" "$path"
+  local definition
+  definition="$(project_definition "$name")"
+  require_checkout "$definition" "$path"
   local project_yaml
   project_yaml="$(P="$path" edit_checkouts "$(project_config_key "$name" project.yaml)" 'del(.checkouts[] | select(.path == strenv(P)))')"
   if [[ "$opt_keep_files" == false ]]; then
     local endpoint
     open_project_endpoint "$name" endpoint
-    log "Deleting $path"
-    endpoint_exec "$endpoint" remove "$(endpoint_root "$endpoint")" "$path"
+    if [[ "$path" == . ]]; then
+      log "Deleting the tracked files and the repository data of the project root"
+      endpoint_exec "$endpoint" remove-root-checkout "$(endpoint_root "$endpoint")" \
+        "$(jq --raw-output '.checkouts[] | select(.path == ".") | .vcs' <<<"$definition")" \
+        || die "cannot remove the checkout at the project root"
+    else
+      log "Deleting $path"
+      endpoint_exec "$endpoint" remove "$(endpoint_root "$endpoint")" "$path"
+    fi
   fi
   store_project_yaml "$name" "$project_yaml"
   log "Removed checkout $path from $name"

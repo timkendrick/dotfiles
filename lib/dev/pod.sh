@@ -23,6 +23,11 @@ Commands:
   detect <root> <path>          Print the names of the adapters that detect <path>, one per line
   path-state <root> <path>      Print "missing", "empty" or "nonempty"
   remove <root> <path>          Delete <path> and everything below it
+  clone <root> <path> <vcs> <url>
+                                Clone a checkout. A checkout at "." can go into a non-empty root.
+  remove-root-checkout <root> <vcs>
+                                Delete the tracked files and the VCS data of each workspace of the
+                                checkout at ".", and the directories that become empty
   workspaces <root> [<checkout> <vcs>]...
                                 Print "<checkout> US <workspace> US inside|outside RS" for each
                                 workspace of each existing checkout. Workspaces inside <root> are
@@ -106,6 +111,84 @@ cmd_remove() {
   rm -rf "${1:?}/${2:?}"
 }
 
+is_repository() {
+  local vcs="$1"
+  local path="$2"
+  [[ -d "$path" ]] && adapter "$vcs" detect "$path" >/dev/null 2>&1
+}
+
+# Clone a checkout. A checkout at "." is cloned into a temporary directory in <root>, and its entries
+# then move into <root>. The clone refuses if an entry has the name of an existing file.
+cmd_clone() {
+  local root="$1"
+  local path="$2"
+  local vcs="$3"
+  local url="$4"
+  if [[ "$path" != . ]]; then
+    mkdir -p "$(dirname "$root/$path")"
+    rmdir "$root/$path" 2>/dev/null || true
+    adapter "$vcs" clone "$url" "$root/$path"
+    return
+  fi
+  mkdir -p "$root"
+  local temporary
+  temporary="$(mktemp -d "$root/.dev-clone-XXXXXX")"
+  if ! adapter "$vcs" clone "$url" "$temporary"; then
+    rm -rf "$temporary"
+    die "cannot clone $url"
+  fi
+  local entries=() clashes=() entry name
+  for entry in "$temporary"/* "$temporary"/.[!.]* "$temporary"/..?*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    name="${entry##*/}"
+    entries+=("$name")
+    if [[ -e "$root/$name" || -L "$root/$name" ]]; then
+      clashes+=("$name")
+    fi
+  done
+  if [[ ${#clashes[@]} -gt 0 ]]; then
+    rm -rf "$temporary"
+    die "the project root already has files that the repository contains: ${clashes[*]}"
+  fi
+  for name in ${entries[@]+"${entries[@]}"}; do
+    mv "$temporary/$name" "$root/$name"
+  done
+  rmdir "$temporary"
+}
+
+# Delete the tracked files and the VCS data of each workspace of the checkout at ".", and the
+# directories that become empty. Workspaces nested in other workspaces go first.
+cmd_remove_root_checkout() {
+  local root="$1"
+  local vcs="$2"
+  local real_root workspaces=() workspace
+  real_root="$(real_dir "$root")"
+  while IFS= read -r workspace; do
+    workspaces+=("$workspace")
+  done < <(adapter "$vcs" workspaces "$root" | tr '\0' '\n' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-)
+  local entry file directories
+  for workspace in ${workspaces[@]+"${workspaces[@]}"}; do
+    [[ "$workspace" == "$real_root" || "$workspace" == "$real_root"/* ]] || continue
+    directories="$(mktemp)"
+    while IFS= read -r -d '' entry; do
+      [[ "$entry" == T* ]] || continue
+      file="$workspace/${entry#T}"
+      [[ -f "$file" || -L "$file" ]] || continue
+      rm -f "$file"
+      dirname "$file" >>"$directories"
+    done < <(adapter "$vcs" files "$workspace")
+    rm -rf "$workspace/.git" "$workspace/.jj"
+    [[ "$workspace" == "$real_root" ]] || echo "$workspace" >>"$directories"
+    local directory
+    while IFS= read -r directory; do
+      while [[ "$directory" == "$real_root"/* ]] && rmdir "$directory" 2>/dev/null; do
+        directory="$(dirname "$directory")"
+      done
+    done < <(sort -ru "$directories")
+    rm -f "$directories"
+  done
+}
+
 # Run a function for each checkout triple or pair of the arguments
 # Usage: for_checkouts <fields-per-checkout> <function> <root> <argument>...
 for_checkouts() {
@@ -115,7 +198,7 @@ for_checkouts() {
   shift 3
   [[ $(($# % fields)) -eq 0 ]] || die "invalid checkout arguments"
   while [[ $# -gt 0 ]]; do
-    if [[ -d "$root/$1" ]]; then
+    if is_repository "$2" "$root/$1"; then
       "$function" "$root" "${@:1:$fields}"
     fi
     shift "$fields"
@@ -191,11 +274,11 @@ cmd_restore() {
     local path="$1" vcs="$2" url="$3"
     shift 3
     [[ -f "$manifests/$path/manifest" ]] || continue
-    if [[ "$(cmd_path_state "$root" "$path")" != nonempty ]]; then
+    if ! is_repository "$vcs" "$root/$path"; then
+      [[ "$path" == . || "$(cmd_path_state "$root" "$path")" != nonempty ]] \
+        || die "$path is not empty and is not a $vcs repository"
       log "Cloning $path"
-      rmdir "$root/$path" 2>/dev/null || true
-      mkdir -p "$(dirname "$root/$path")"
-      adapter "$vcs" clone "$url" "$root/$path"
+      cmd_clone "$root" "$path" "$vcs" "$url"
       printf '%s%s' "$path" "$RS"
     fi
     log "Restoring $path"
@@ -401,6 +484,8 @@ case "$command" in
   detect) cmd_detect "$@" ;;
   path-state) cmd_path_state "$@" ;;
   remove) cmd_remove "$@" ;;
+  clone) cmd_clone "$@" ;;
+  remove-root-checkout) cmd_remove_root_checkout "$@" ;;
   workspaces) cmd_workspaces "$@" ;;
   checks) cmd_checks "$@" ;;
   manifests) cmd_manifests "$@" ;;

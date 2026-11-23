@@ -222,6 +222,20 @@ These commands run in the project container if it runs, and in a helper pod othe
 
 Checkout paths must not nest. Submodules are not supported.
 
+#### Checkout at the project root
+
+A checkout with the path `.` makes the project root itself the repository:
+
+```bash
+dev project checkout add dotfiles . --vcs jj --url https://github.com/timkendrick/dotfiles.git
+```
+
+- A checkout at `.` must be the only checkout of the project.
+- `add` works in a non-empty project root. It clones into a temporary directory in the root, and then moves the entries of the clone into the root. If the root already has a file or directory with the name of an entry, `add` refuses and changes nothing. `--overwrite` does not apply.
+- Every file rule applies inside the root checkout, because there is no part of the project outside it. A workspace nested in the root checkout is a boundary of its own (see "File rules").
+- Extra workspaces must lie inside the root, so they nest inside the root checkout.
+- `remove` without `--keep-files` deletes, in each workspace of the checkout, the tracked files and the `.git` and `.jj` data, and then the directories that became empty. Untracked and ignored files stay. For jj, "tracked" means jj's view after a snapshot: jj tracks every file that the repository does not ignore, so `remove` also deletes new files that the repository does not ignore.
+
 ### VCS adapters
 
 Each checkout uses the VCS adapter that its `vcs` field names. An adapter is an executable in `config/dev/vcs-adapters/`. The project containers and helper pods run the adapters of the image. There are two adapters: `git`, and `jj` (colocated or not).
@@ -465,7 +479,7 @@ The candidate files of a project are the files in the project root, except:
 - files that a checkout tracks. The remote syncs them.
 - `.git` and `.jj` directories.
 
-A rule matches inside a workspace only if the literal prefix of its pattern names the workspace path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix.
+A rule matches inside a workspace only if the literal prefix of its pattern names the workspace path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix. A checkout at `.` is the exception: every rule applies inside it.
 
 | Path | Tracked | Matched by | Result |
 | --- | --- | --- | --- |

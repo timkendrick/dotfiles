@@ -154,7 +154,8 @@ engine_resolve_project_rules() {
   while IFS= read -r -d "$RS" path; do
     boundary=""
     for candidate in ${boundaries[@]+"${boundaries[@]}"}; do
-      if [[ "$path" == "$candidate"/* && ${#candidate} -gt ${#boundary} ]]; then
+      # The workspace "." (a checkout at the project root) contains every path
+      if [[ ("$candidate" == . || "$path" == "$candidate"/*) && ${#candidate} -gt ${#boundary} ]]; then
         boundary="$candidate"
       fi
     done
@@ -175,7 +176,7 @@ engine_resolve_project_rules() {
     for ((index = 0; index < ${#patterns[@]}; index++)); do
       pattern="${patterns[$index]}"
       eligible=true
-      if [[ -n "$pattern" && -n "$boundary" ]]; then
+      if [[ -n "$pattern" && -n "$boundary" && "$boundary" != . ]]; then
         prefix="$(pattern_literal_prefix "$pattern")"
         [[ "$prefix" == "$boundary" || "$prefix" == "$boundary"/* ]] || eligible=false
       fi
@@ -458,7 +459,7 @@ engine_print_unmatched() {
   LC_ALL=C awk -v RS="$RS" -v FS="$US" -v single_side="${1:-}" '
     {
       path = $1
-      boundary = $2
+      boundary = ($2 == ".") ? "" : $2
       rest = (boundary == "" || boundary == path) ? path : substr(path, length(boundary) + 2)
       if (index(rest, "/") > 0) {
         key = (boundary == "" || boundary == path ? "" : boundary "/") substr(rest, 1, index(rest, "/"))
