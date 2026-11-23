@@ -46,7 +46,7 @@ dev project shell grfn
 ssh grfn.tkendrick.colima-k8s.k8s
 ```
 
-The SSH connection goes through `kubectl`, so it needs no open ports. `dev project start` authorizes `~/.ssh/id_ed25519.pub` by default. Use `--ssh-public-key <path>` to select another key. On macOS, the SSH connection also forwards the clipboard: `pbcopy` and `pbpaste` in the dev container use the local clipboard (this requires `socat` locally).
+The SSH connection goes through `kubectl`, so it needs no open ports. `dev project create` authorizes your default public key (e.g. `~/.ssh/id_ed25519.pub`) for SSH logins. See [SSH keys](#ssh-keys). On macOS, the SSH connection also forwards the clipboard: `pbcopy` and `pbpaste` in the dev container use the local clipboard (this requires `socat` locally).
 
 ## Home directory
 
@@ -130,6 +130,8 @@ Each project uses these resources, labeled `dev.project=<name>`:
 | ConfigMap `dev-project-<name>` | Project config |
 | PersistentVolumeClaim `dev-project-<name>` | Project root |
 | Secret `dev-project-<name>-secrets` | Project secrets (see `dev env --project`) |
+| Secret `dev-project-<name>-ssh-identity` | SSH key that the project containers use to connect to other hosts (see [SSH keys](#ssh-keys)) |
+| Secret `dev-project-<name>-ssh-authorized-keys` | Public keys that may log in to the project containers (see [SSH keys](#ssh-keys)) |
 | Deployment `dev-project-<name>` | Project container |
 | Service `dev-project-<name>-ssh` | Optional load balancer for the SSH server |
 
@@ -146,7 +148,7 @@ Example `project.yaml`:
 
 ```yaml
 env:
-  PI_CODING_AGENT_SESSION_DIR: ~/projects/grfn/.pi/agent/sessions
+  PI_CODING_AGENT_SESSION_DIR: ${PROJECT_DIR}/.pi/agent/sessions
 secrets: [grfn-secrets]
 hooks:
   sync: ./scripts/setup
@@ -160,7 +162,7 @@ checkouts:
 
 Fields:
 
-- `env`: env vars of the project container. Values must be strings. A leading `~/` becomes the home directory of the container.
+- `env`: env vars of the project container. Values must be strings. A leading `~/` becomes the home directory of the container. `${PROJECT_DIR}` becomes the project root, and `${PROJECT_NAME}` becomes the project name. The config keeps these placeholders, so it does not contain the project name. In the example, the project container of `grfn` gets `PI_CODING_AGENT_SESSION_DIR=/Users/<user>/projects/grfn/.pi/agent/sessions`.
 - `secrets`: other Secrets of the namespace. Each key becomes an env var in new shells, as for `dev-env`.
 - `hooks.sync`: the project sync hook.
 - `checkouts`: the VCS repositories of the project. `path` is relative to the project root. `vcs` is `jj` or `git`. `url` identifies the remote.
@@ -176,12 +178,12 @@ The project container also gets these env vars:
 
 ### Project templates
 
-`dev project create --template <file>` seeds the project config from a YAML file with the keys `project` (the `project.yaml` content) and `files` (the file rules). `dev` replaces `${PROJECT_NAME}` with the project name, and `${PROJECT_DIR}` with the project root. Without `--template`, the config has no env vars, checkouts or rules. Keep your templates in `config/dev/project-templates/`.
+`dev project create --template <file>` seeds the project config from a YAML file with the keys `project` (the `project.yaml` content) and `files` (the file rules). `dev` copies the template as written. Use `${PROJECT_DIR}` and `${PROJECT_NAME}` in `env` values, as in the project config. Without `--template`, the config has no env vars, checkouts or rules. Keep your templates in `config/dev/project-templates/`.
 
 ### Project commands
 
 ```bash
-dev project create grfn --storage 50Gi [--template <file>]
+dev project create grfn --storage 50Gi [--template <file>] [--ssh-authorized-key <file>]
 dev project list                       # projects, container state and volume size
 dev project show grfn                  # print both config keys
 dev project edit grfn [--files]        # edit project.yaml, or the file rules
@@ -195,13 +197,14 @@ dev project delete grfn [--keep-volume]
 ```
 
 - `create` requires `--storage`. The size sets the request of the project volume. Use `kubectl` to resize the volume later.
+- `create` generates the SSH identity of the project and prints its public key. It authorizes the public key of `--ssh-authorized-key`, or your default public key, for SSH logins. See [SSH keys](#ssh-keys).
 - `edit` validates the result. On an error, it reopens the editor with the errors at the top.
 - `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev build`.
 - `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
 - `stop` scales the Deployment to zero. The volume and the config remain.
 - `restart` replaces the container. It applies the current image, state config and settings.
 - A change to `project.yaml` restarts a running container. A stopped container uses the new config at the next `start`.
-- `delete` deletes the project resources and the SSH host entry. It waits 10 seconds before it deletes the volume. Press Ctrl+C to abort, or use `--yes` to skip the wait. `--keep-volume` keeps the volume.
+- `delete` deletes the project resources and the SSH host entry. It prints the public key of the SSH identity, so that you can remove it from remote git hosts. It waits 10 seconds before it deletes the volume. Press Ctrl+C to abort, or use `--yes` to skip the wait. `--keep-volume` keeps the volume.
 
 ### Checkouts
 
@@ -329,24 +332,54 @@ Changes to Secret values reach new shells in about a minute, without a restart. 
 
 ## SSH keys
 
-The namespace has two SSH keys, one for each direction:
+Each project has its own SSH keys, one for each direction:
 
 | Secret | Direction | Purpose |
 | --- | --- | --- |
-| `dev-ssh-authorized-keys` | Inbound | Public key that may log in to the project containers |
-| `dev-ssh-identity` | Outbound | Private key that the containers use to connect to other hosts, mainly git remotes |
+| `dev-project-<name>-ssh-identity` | Outbound | Private key that the project containers use to connect to other hosts, mainly git remotes |
+| `dev-project-<name>-ssh-authorized-keys` | Inbound | Public keys that may log in to the project containers |
 
-`dev project start` sets the inbound key. `dev ssh-key` manages the outbound key:
+Register the identity of a project only on the git hosts that the project needs. The containers of other projects cannot use it.
+
+### SSH identity
+
+`dev project create` generates the identity and prints its public key. Add the public key to the git hosts, for example as a GitLab or GitHub SSH key.
 
 ```bash
-dev ssh-key generate      # create a new key and print its public key
-dev ssh-key set <file>    # store an existing private key without a passphrase
-dev ssh-key show          # print the public key
+dev project ssh-identity rotate grfn          # replace the key with a new key
+dev project ssh-identity set grfn <file>      # replace the key with an existing private key without a passphrase
+dev project ssh-identity show grfn            # print the public key
 ```
 
-`generate` and `set` refuse to replace an existing key. Use `--force` to replace it. Add the public key to the git hosts, for example as a GitLab or GitHub SSH key.
+`rotate` and `set` print the old and the new public key, so that you can update the git hosts. `dev` generates keys in a private temporary directory on the local machine, and deletes the directory after it stores the key.
 
 The container entrypoint copies the key to `/tmp/dev-ssh-identity` and adds it as an `IdentityFile` for all hosts. Running containers use a new key after `dev project restart`. In an SSH session with agent forwarding, ssh tries the agent keys first.
+
+`dev project start`, `restart` and the commands that start a helper pod refuse if the project has no identity. Run `dev project ssh-identity rotate` to create one.
+
+### Authorized keys
+
+`dev project create` authorizes one public key: the file of `--ssh-authorized-key`, or the first of `~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub`. If neither exists, `create` warns, and SSH logins fail until you add a key.
+
+```bash
+dev project ssh-authorized-key add grfn ~/.ssh/id_ed25519.pub
+dev project ssh-authorized-key list grfn
+dev project ssh-authorized-key remove grfn SHA256:x9fK...
+```
+
+- `add` takes a file with exactly one public key. If the key is already authorized, `add` prints a notice and changes nothing.
+- `list` prints the fingerprint, the type and the comment of each key.
+- `remove` takes a fingerprint as `list` prints it. If no key remains, `remove` warns that SSH logins fail.
+
+Example:
+
+```
+$ dev project ssh-authorized-key list grfn
+SHA256:x9fK...  ED25519  tk@laptop
+SHA256:Qm3a...  ED25519  tk@desktop
+```
+
+Running containers use the changed keys after `dev project restart`.
 
 ## Install plugins
 
@@ -519,7 +552,7 @@ With "last matching rule wins", the order of concatenated rules matters. `concat
 `handoff` makes the target replica a copy of the source replica:
 
 1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, its checkouts must be clean and pushed too, and the source config must have all of its checkouts.
-2. Overwrite the target config and the target project Secret with the source versions.
+2. Overwrite the target config, the target project Secret and the target SSH keys with the source versions. The same SSH identity then works on every cluster.
 3. Create the target volume if it is missing, with the size of the source volume.
 4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing workspaces, and move each workspace to its recorded commit.
 5. Sync the untracked files. Every matched rule uses `left`, except `exclude` rules.
@@ -546,6 +579,7 @@ Project handoff does not sync the shared state. Use `dev state handoff` for that
 | `external-workspace` | A workspace lies outside the project root |
 | `target-loss` | A target checkout has a finding that refuses. The restore loses this work |
 | `checkout-removal` | The handoff removes a checkout from the target config. Its files become untracked files |
+| `rename` | A project backup is restored under another project name. The new project shares the SSH identity and the project Secret of the original project |
 
 With `--allow unpushed`, the restore moves a git branch to its remote-tracking branch, and leaves a workspace without a pushed commit unchanged.
 
@@ -570,7 +604,7 @@ Backups archive, while handoffs synchronize. There are two kinds of backup.
 A namespace backup holds the data that all projects share:
 
 - the state volume
-- the `dev-env`, `dev-plugins` and `dev-ssh-identity` Secrets
+- the `dev-env` and `dev-plugins` Secrets
 - the Secrets that `dev env mount` added, and the list of mounted Secrets
 
 ```bash
@@ -583,6 +617,7 @@ dev backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
 A project backup holds a snapshot of one stopped project replica:
 
 - the project config and the project Secret
+- the SSH identity and the authorized keys of the project
 - the size of the project volume
 - the workspace state of each checkout
 - the untracked files that the file rules match, except `exclude` rules
@@ -592,21 +627,23 @@ dev project backup create grfn [<file>]
 dev project backup restore grfn <file>
 ```
 
-A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`). A project backup can be restored under another project name.
+A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`).
+
+`restore` refuses to restore a backup under another project name, because the new project shares the SSH identity and the project Secret of the original project. Use `--allow rename` to restore it anyway. Rotate the identity afterwards with `dev project ssh-identity rotate`.
 
 `create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
 
-The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml`, `files.rules`, `secret.json`, `manifests` and a `files/` directory.
+The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml`, `files.rules`, `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests` and a `files/` directory.
 
 ## Namespace commands
 
 ```bash
 dev status          # settings, projects, state volume and registry tags
 dev reset           # delete all projects, the state volume, and the env and plugin secrets
-dev destroy         # also delete the registry, the settings and the SSH keys
+dev destroy         # also delete the registry and the settings
 ```
 
-Both commands remove the SSH host entries of the projects. `dev reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry, the settings and both SSH keys.
+Both commands remove the SSH host entries of the projects. `dev reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry and the settings. Both commands delete the SSH keys of the projects together with the projects.
 
 `dev reset` and `dev destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 
