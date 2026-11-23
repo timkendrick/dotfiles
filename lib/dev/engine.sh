@@ -450,8 +450,9 @@ engine_print_plan() {
 }
 
 # Print the unmatched paths, grouped by the first directory below their boundary
+# Usage: engine_print_unmatched [single-side]
 engine_print_unmatched() {
-  LC_ALL=C awk -v RS="$RS" -v FS="$US" '
+  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v single_side="${1:-}" '
     {
       path = $1
       boundary = $2
@@ -464,7 +465,8 @@ engine_print_unmatched() {
       if (!(key in count)) order[++keys] = key
       count[key]++
       first[key] = path
-      if ($3 == "-") note[key] = "right only"
+      if (single_side != "") note[key] = "untracked"
+      else if ($3 == "-") note[key] = "right only"
       else if ($4 == "-") note[key] = "left only"
       else note[key] = "differs"
     }

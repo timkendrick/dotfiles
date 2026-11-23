@@ -197,13 +197,128 @@ State commands run in a helper pod that mounts the state volume. They do not req
 
 `dev state status` lists the files of a running project container that a restart loses: files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories. It lists only files that changed after the container setup. Use the list to find tools to persist. Without a project name, it uses the only running project container.
 
-Example output:
+Example output of `dev state status`:
 
 ```
 Files that a restart of grfn loses (relative to /Users/tkendrick):
   .local/state/nvim/                                 12 files
   .config/gh/hosts.yml
 ```
+
+### Project sync principles
+
+- History moves through the VCS remote only. No sync copies VCS internals (`.git`, `.jj`).
+- A handoff source must be clean and pushed. The handoff checks this and refuses otherwise. It does not push.
+- Untracked files sync only if a file rule matches them.
+- A sync reports every differing file that it does not sync.
+- Project handoff and project merge refuse if the project container of either side runs. Stop it with `dev project stop`.
+- Every edge case refuses by default. `--allow <kind>` overrides one kind of refusal.
+
+### File rules
+
+The `files` key of the project config holds the file rules. Each line maps a pattern to a strategy:
+
+```
+.pi/agent/sessions/**      left-else-right
+notes/**                   left-else-right
+notes/todo.md              concat-dedupe-left
+scratch/**                 exclude
+grfn/.env                  left
+```
+
+- Patterns use gitignore syntax. Paths are relative to the project root. Patterns cannot contain spaces.
+- The last matching rule wins.
+- Lines that start with `#` are comments. Negated patterns (`!`) are not supported.
+- A pattern that matches a directory, e.g. `scratch/`, applies to every file below it, and later rules cannot override it for those files. Use `scratch/**` to allow later rules to override it.
+
+The candidate files of a project are the files in the project root, except:
+
+- files that a checkout tracks. The remote syncs them.
+- `.git` and `.jj` directories.
+
+A rule matches inside a workspace only if the literal prefix of its pattern names the workspace path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix.
+
+| Path | Tracked | Matched by | Result |
+| --- | --- | --- | --- |
+| `notes/ideas.md` | Outside checkouts | `notes/**` | Synced with `left-else-right` |
+| `notes/todo.md` | Outside checkouts | `notes/todo.md` (last match) | Synced with `concat-dedupe-left` |
+| `scratch/big.bin` | Outside checkouts | `scratch/**` | Not synced, no warning |
+| `tmp/out.csv` | Outside checkouts | Nothing | Not synced, warning if it differs |
+| `grfn/src/main.ts` | Tracked | Nothing | Synced through the remote |
+| `grfn/.env` | Ignored by git | `grfn/.env` | Synced with `left` |
+| `grfn/node_modules/x` | Ignored by git | Nothing (`**/x` would not match either) | Not synced, warning if it differs |
+
+The clean check forbids untracked files that the VCS does not ignore. So the synced files inside a checkout are files that the VCS ignores.
+
+Prefer narrow rules that name directories or files. A broad rule such as `**` also matches large untracked directories outside checkouts. The plan shows the total size of the synced files, so a broad rule is visible before a sync.
+
+### Project commands for sync
+
+```bash
+dev project status grfn [--side <side>]
+dev project diff grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
+dev project merge grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
+dev project handoff grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
+```
+
+`status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the workspaces outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
+
+`merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed workspaces. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
+
+The two keys of the project config are resolved first:
+
+- Identical keys: dev uses them.
+- A differing key: the merge refuses and prints the difference, unless the flag of the key names a strategy. `--config-strategy` resolves `project.yaml`, and `--files-strategy` resolves `files`.
+- dev validates the result, and writes it to both sides.
+
+With "last matching rule wins", the order of concatenated rules matters. `concat-dedupe-left` places the left rules first, so the right rules win on overlapping patterns.
+
+`handoff` makes the target replica a copy of the source replica:
+
+1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, its checkouts must be clean and pushed too, and the source config must have all of its checkouts.
+2. Overwrite the target config and the target project Secret with the source versions.
+3. Create the target volume if it is missing, with the size of the source volume.
+4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing workspaces, and move each workspace to its recorded commit.
+5. Sync the untracked files. Every matched rule uses `left`, except `exclude` rules.
+6. Run the sync hooks of the changed workspaces on the target.
+
+The target container stays stopped. `--dry-run` prints the checks and the file plan, and changes nothing. The file plan of a dry run uses the current checkouts of the target, so the real plan can differ.
+
+Typical use: hand off a project to a server, and let an agent run there overnight.
+
+```bash
+dev project stop grfn
+dev project handoff grfn --from colima-k8s --to fortress-dev
+dev project start grfn --context fortress-dev
+```
+
+Project handoff does not sync the shared state. Use `dev state handoff` for that.
+
+### Override flags
+
+`--allow <kind>[,<kind>...]` overrides refusals of the named kinds. The flag can repeat. Each refusal names its kind. The adapter finding kinds (`unpushed`, `dirty`, `conflicts`, `divergent`) refuse on the source. dev defines these kinds:
+
+| Kind | Meaning |
+| --- | --- |
+| `external-workspace` | A workspace lies outside the project root |
+| `target-loss` | A target checkout has a finding that refuses. The restore loses this work |
+| `checkout-removal` | The handoff removes a checkout from the target config. Its files become untracked files |
+
+With `--allow unpushed`, the restore moves a git branch to its remote-tracking branch, and leaves a workspace without a pushed commit unchanged.
+
+### Helper pods
+
+A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It has no BuildKit sidecar, no cache volume and no state volume, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
+
+`status`, `diff` and the checkout commands run in the project container if it runs, and in a helper pod otherwise.
+
+### Risks
+
+- State handoff and state merge run while project containers run. They can copy a state file while a tool writes it.
+- A project container can start during a handoff or project merge, e.g. from a second terminal. No lock prevents this.
+- A merge has no base state. A file deleted on one side returns, unless a strategy deletes it.
+- A merge writes the files that it merges, including secret files such as `.env`, to a private temporary directory on the local machine. A killed process can leave it behind.
+- Several project containers write the state volume at the same time. Tools without file locks can damage their files.
 
 ## Projects
 
