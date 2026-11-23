@@ -123,3 +123,120 @@ match_state_rules() {
     }
   '
 }
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+# Print a side with its namespace, for comparisons
+normalized_side() {
+  if [[ "$1" == */* ]]; then
+    echo "$1"
+  else
+    echo "$1/$default_namespace"
+  fi
+}
+
+# Exit with an error unless both sides are given and differ
+require_sides() {
+  local first_option="$1"
+  local first="$2"
+  local second_option="$3"
+  local second="$4"
+  [[ -n "$first" && -n "$second" ]] || die "$command_key requires $first_option <side> and $second_option <side>"
+  [[ "$(normalized_side "$first")" != "$(normalized_side "$second")" ]] || die "$first_option and $second_option name the same side"
+}
+
+# Select a side and open an endpoint for its state volume
+open_side_state_endpoint() {
+  select_side "$1"
+  open_state_endpoint "$2"
+}
+
+# Usage: cmd_state_merge diff|merge
+cmd_state_merge() {
+  local mode="$1"
+  require_sides --left "$opt_left" --right "$opt_right"
+  local left right
+  open_side_state_endpoint "$opt_left" left
+  open_side_state_endpoint "$opt_right" right
+  engine_run merge "$left" "$right" state
+  engine_print_plan merge
+  [[ "$engine_refused" == false ]] || die "the state merge refuses"
+  [[ "$mode" == merge ]] || return 0
+  engine_apply "$left" "$right"
+  log "Merged the state of $opt_left and $opt_right"
+}
+
+cmd_state_handoff() {
+  require_sides --from "$opt_from" --to "$opt_to"
+  local source target
+  open_side_state_endpoint "$opt_from" source
+  open_side_state_endpoint "$opt_to" target
+  engine_run handoff "$source" "$target" state
+  engine_print_plan handoff
+  [[ "$engine_refused" == false ]] || die "the state handoff refuses"
+  [[ "$opt_dry_run" == false ]] || return 0
+  engine_apply "$source" "$target"
+  log "Copied the state of $opt_from to $opt_to"
+}
+
+# Print the names of the running projects, one per line
+running_projects() {
+  local name
+  for name in $(deployed_projects); do
+    if project_running "$name"; then
+      echo "$name"
+    fi
+  done
+}
+
+cmd_state_status() {
+  local name="${1:-}"
+  if [[ -z "$name" ]]; then
+    local running
+    running="$(running_projects)"
+    case "$(printf '%s\n' "$running" | grep -c .)" in
+      0) die "no project container runs: start one, or name a project" ;;
+      1) name="$running" ;;
+      *) die "several project containers run ($(echo "$running" | xargs)): name one" ;;
+    esac
+  fi
+  require_running_project "$name"
+  local home endpoint
+  home="$(user_home)"
+  endpoint="$(pod_endpoint "deployment/$(project_resource "$name")" dev "$home")"
+  local excluded=("$home/projects" "$home/.cache") dir
+  for dir in $(persisted_state_dirs); do
+    excluded+=("$home/.local/state/$dir")
+  done
+  local files
+  files="$(endpoint_exec "$endpoint" lost-files "$home" /tmp/dev-setup-complete "${excluded[@]}")" \
+    || die "cannot list the files of the project container of $name"
+  if [[ -z "$files" ]]; then
+    log "A restart of $name loses no files"
+    return
+  fi
+  echo "Files that a restart of $name loses (relative to $home):"
+  printf '%s\n' "$files" | LC_ALL=C awk -v home="$home/" '
+    {
+      path = substr($0, length(home) + 1)
+      depth = split(path, components, "/")
+      if (depth == 1) {
+        key = path
+      } else {
+        key = ""
+        for (i = 1; i < depth && i <= 3; i++) key = key components[i] "/"
+      }
+      if (!(key in count)) order[++keys] = key
+      count[key]++
+      first[key] = path
+    }
+    END {
+      for (i = 1; i <= keys; i++) {
+        if (count[order[i]] > 1) printf "  %-50s %d files\n", order[i], count[order[i]]
+        else printf "  %s\n", first[order[i]]
+      }
+    }
+  '
+}

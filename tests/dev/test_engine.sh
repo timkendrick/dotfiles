@@ -1,0 +1,160 @@
+# shellcheck shell=bash
+# Tests of the merge engine, with local directories as sides
+
+# Create a state config with the given "<pattern>=<strategy>" rules
+state_config() {
+  STATE_CONFIG_PATH="$PWD/state-config"
+  local rule
+  for rule in "$@"; do
+    mkdir -p "state-config/$(dirname "${rule%%=*}")"
+    ln -s "$STRATEGIES_PATH/${rule#*=}" "state-config/${rule%%=*}"
+  done
+}
+
+write_file() {
+  mkdir -p "$(dirname "$1")"
+  printf '%s' "$2" >"$1"
+}
+
+# Print the actions of the last engine run as "<path> <strategy> <outcome> <left-op> <right-op>" lines
+engine_actions() {
+  tr "$RS$US" '\n ' <"$engine_dir/actions" | awk 'NF { print $1, $2, $3, $4, $5 }' | LC_ALL=C sort
+}
+
+test_engine_state_merge() {
+  state_config zsh/history=zsh-history ssh/known_hosts=concat-dedupe-left 'dev/**=exclude'
+  write_file left/zsh/history $': 1:0;a\n'
+  write_file right/zsh/history $': 2:0;b\n'
+  write_file left/ssh/known_hosts $'host1\n'
+  write_file left/dev/key left-key
+  write_file right/dev/key right-key
+  write_file left/zsh/other left
+  write_file right/zsh/other right
+  write_file left/zsh/same same
+  write_file right/zsh/same same
+  local left right
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  local plan
+  engine_run merge "$left" "$right" state 2>/dev/null
+  plan="$(engine_print_plan merge)"
+  assert_eq "ssh/known_hosts concat-dedupe-left merged none write
+zsh/history zsh-history merged write write" "$(engine_actions)"
+  assert_contains "$plan" "zsh/other"
+  assert_not_contains "$plan" "dev/key"
+  assert_not_contains "$plan" "zsh/same"
+  assert_contains "$plan" "2 files to sync"
+  [[ "$engine_refused" == false ]] || fail "the merge refused"
+  engine_apply "$left" "$right" 2>/dev/null
+  assert_eq $': 1:0;a\n: 2:0;b' "$(cat left/zsh/history)"
+  assert_eq "$(cat left/zsh/history)" "$(cat right/zsh/history)"
+  assert_eq host1 "$(cat right/ssh/known_hosts)"
+  assert_eq right-key "$(cat right/dev/key)"
+  assert_eq right "$(cat right/zsh/other)"
+  engine_run merge "$left" "$right" state 2>/dev/null
+  assert_eq "" "$(engine_actions)" "a second merge changes nothing"
+}
+
+test_engine_state_handoff() {
+  state_config 'ssh/**=concat-dedupe-left' 'dev/**=exclude'
+  write_file left/ssh/known_hosts $'host1\n'
+  write_file right/ssh/known_hosts $'host2\n'
+  write_file right/ssh/extra extra
+  write_file right/dev/key right-key
+  local left right
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  engine_run handoff "$left" "$right" state 2>/dev/null
+  assert_eq "ssh/extra left deleted none delete
+ssh/known_hosts left merged none write" "$(engine_actions)"
+  engine_apply "$left" "$right" 2>/dev/null
+  assert_eq host1 "$(cat right/ssh/known_hosts)"
+  [[ ! -e right/ssh/extra ]] || fail "the right-only file was not deleted"
+  assert_eq right-key "$(cat right/dev/key)"
+}
+
+test_engine_conflict_and_ambiguous_rules() {
+  state_config 'a/x*=left' 'a/*.log=right'
+  mkdir -p state-config/b
+  printf '#!/bin/sh\necho no >&2\nexit 1\n' >state-config/b/file
+  chmod +x state-config/b/file
+  write_file left/a/x.log l
+  write_file left/b/file l
+  write_file right/b/file r
+  local left right plan
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  engine_run merge "$left" "$right" state 2>/dev/null
+  [[ "$engine_refused" == true ]] || fail "the merge did not refuse"
+  plan="$(engine_print_plan merge)"
+  assert_contains "$plan" "several rules of equal rank match"
+  assert_contains "$plan" "conflict (custom, exit status 1): no"
+}
+
+test_engine_symlinks_and_modes() {
+  state_config 'x/**=left'
+  mkdir -p left/x
+  printf 'run' >left/x/script
+  chmod 755 left/x/script
+  ln -s script left/x/link
+  local left right
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  engine_run merge "$left" "$right" state 2>/dev/null
+  engine_apply "$left" "$right" 2>/dev/null
+  [[ -x right/x/script ]] || fail "the mode was not copied"
+  assert_eq script "$(readlink right/x/link)"
+  engine_run merge "$left" "$right" state 2>/dev/null
+  assert_eq "" "$(engine_actions)" "a second merge changes nothing"
+}
+
+test_engine_project_rules_and_boundaries() {
+  setup_vcs
+  local side
+  for side in left right; do
+    git clone --quiet "$remote_url" "$side/repo" 2>/dev/null
+  done
+  commit_file left/repo tracked
+  printf '.env\nnode_modules/\n' >left/repo/.gitignore
+  git -C left/repo add .gitignore
+  git -C left/repo commit --quiet -m ignore
+  git -C left/repo push --quiet origin main
+  git -C right/repo pull --quiet origin main 2>/dev/null
+  echo changed >right/repo/tracked
+  write_file left/repo/.env LEFT
+  write_file right/repo/.env RIGHT
+  write_file left/repo/node_modules/a 1
+  write_file left/repo/node_modules/b 2
+  write_file left/notes/a.md a
+  write_file right/notes/b.md b
+  write_file left/tmp/out.csv x
+  write_file left/scratch/big y
+  local rules=$'notes/** left-else-right\n**/.env right\nrepo/.env left\nscratch/** exclude'
+  local left right plan
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  engine_run merge "$left" "$right" project "$rules" repo git 2>/dev/null
+  assert_eq "notes/a.md left-else-right merged none write
+notes/b.md left-else-right merged write none
+repo/.env left merged none write" "$(engine_actions)"
+  plan="$(engine_print_plan merge)"
+  assert_contains "$plan" "repo/node_modules/                           2 files differ"
+  assert_contains "$plan" "tmp/out.csv                                  left only"
+  assert_not_contains "$plan" "repo/tracked"
+  assert_not_contains "$plan" scratch
+  assert_eq "repo|repo" "$(tr "$RS$US" '\n|' <"$engine_dir/changed-right" | grep .)"
+}
+
+test_engine_pattern_literal_prefix() {
+  assert_eq "grfn/.env" "$(pattern_literal_prefix grfn/.env)"
+  assert_eq grfn "$(pattern_literal_prefix 'grfn/**/.env')"
+  assert_eq "" "$(pattern_literal_prefix '**/.env')"
+  assert_eq "" "$(pattern_literal_prefix .env)"
+  assert_eq "" "$(pattern_literal_prefix node_modules/)"
+  assert_eq grfn "$(pattern_literal_prefix /grfn)"
+}
+
+test_engine_human_size() {
+  assert_eq "500 B" "$(human_size 500)"
+  assert_eq "48.0 KB" "$(human_size 49152)"
+}

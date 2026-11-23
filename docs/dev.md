@@ -150,6 +150,61 @@ An empty argument means that the file does not exist on that side.
 
 For `left` and `right`, the absence of a file wins. Use `left-else-right` to keep files that exist only on the right.
 
+## Sync
+
+A replica is one copy of a project or of the shared state on one cluster. Commands that sync replicas name them as sides: `<context>[/<namespace>]`, e.g. `colima-k8s` or `fortress-dev/tkendrick`. The namespace defaults to the namespace of the global options.
+
+- A **handoff** is a one-way sync from a source replica to a target replica.
+- A **merge** is a two-way sync. Both replicas end with the same merged content.
+- A **diff** prints the plan of a merge and changes nothing.
+
+All sync commands run on the local machine. Data moves through `kubectl exec` streams between the clusters.
+
+### How a merge works
+
+For each candidate file, dev compares the two replicas:
+
+- Identical content on both sides: no action.
+- The file exists on one side only, or the content differs: dev applies the matching rule.
+- A differing file that matches no rule: dev skips it and prints it under "unmatched".
+
+An `exclude` rule skips its files without a warning. dev recognizes `exclude` by name, and does not read these files.
+
+There is no common base state. dev cannot tell "deleted on one side" from "never existed on the other side". The strategies decide how to treat a missing side.
+
+dev reads the files that a strategy needs into a private temporary directory on the local machine (mode 700), and deletes it when the command exits. It writes the result to each side whose content differs from the result.
+
+- File mode: the mode of the side whose content won, or the left mode for merged content.
+- Symlinks: the link target is the content.
+- Directories: rules match files. dev creates parent directories as needed.
+
+In a handoff, every matched rule uses the `left` strategy, except `exclude` rules. The source is the left side. So the target ends as a copy of the source for the matched files, and the plan lists every deletion on the target.
+
+The plan lists each differing file with its strategy and action, the unmatched files grouped by directory, the refusals, and the total size of the files to write. A merge refuses if a strategy reports a conflict, or if two state rules of equal rank match one file. A diff then exits with a non-zero status.
+
+### State commands
+
+```bash
+dev state diff --left colima-k8s --right fortress-dev
+dev state merge --left colima-k8s --right fortress-dev
+dev state handoff --from colima-k8s --to fortress-dev [--dry-run]
+dev state status [<project>]
+```
+
+The candidate files are the files in the persisted subdirectories of the state volume. The state config of the local dotfiles decides the persisted set and the rules.
+
+State commands run in a helper pod that mounts the state volume. They do not require stopped project containers, because every project container of a namespace mounts the state volume. So a state merge can copy a file while a tool writes it.
+
+`dev state status` lists the files of a running project container that a restart loses: files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories. It lists only files that changed after the container setup. Use the list to find tools to persist. Without a project name, it uses the only running project container.
+
+Example output:
+
+```
+Files that a restart of grfn loses (relative to /Users/tkendrick):
+  .local/state/nvim/                                 12 files
+  .config/gh/hosts.yml
+```
+
 ## Projects
 
 ### Project resources

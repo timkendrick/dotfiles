@@ -364,7 +364,7 @@ cmd_scan_project() {
 
 cmd_read() {
   local root="$1"
-  tr "$RS" '\0' | tar --create --file - --directory "$root" --null --files-from - --no-recursion
+  tr "$RS" '\0' | tar --create --file - --directory "$root" --no-recursion --null --files-from -
 }
 
 cmd_write() {
