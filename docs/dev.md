@@ -119,242 +119,6 @@ Worked example with the rules above, plus `nvim/*.log -> exclude`:
 | `nvim/lsp.log` | `nvim/*.log` | `exclude` |
 | `nvim/shada/main.shada` | None | Not merged. A warning if it differs |
 
-## Merge strategies
-
-A strategy merges two versions of one file. Strategies are executables in `config/dev/merge-strategies/`. They run on the local machine.
-
-```
-<strategy> <left-path|""> <right-path|"">
-  exit 0  stdout is the merged file. dev writes it to both sides
-  exit 1  conflict. The merge refuses
-  exit 2  skip. dev leaves both sides unchanged
-  exit 3  delete. dev deletes the file on both sides
-```
-
-An empty argument means that the file does not exist on that side.
-
-| Strategy | Behavior |
-| --- | --- |
-| `left` | Take the left file. If the left file is missing, delete the file |
-| `right` | Take the right file. If the right file is missing, delete the file |
-| `left-else-right` | Take the left file. If the left file is missing, take the right file |
-| `right-else-left` | Take the right file. If the right file is missing, take the left file |
-| `exclude` | Skip |
-| `concat-left` | Concatenate the lines, left lines first |
-| `concat-right` | Concatenate the lines, right lines first |
-| `concat-dedupe-left` | Concatenate the lines, left lines first, and drop later duplicate lines |
-| `concat-dedupe-right` | Concatenate the lines, right lines first, and drop later duplicate lines |
-| `zsh-history` | Merge the entries of two zsh history files, drop duplicate entries, and sort them by timestamp |
-
-`zsh-history` exists because line-based merges break multi-line entries. A zsh history entry starts with `: <timestamp>:<duration>;`, and a line that ends with a backslash continues on the next line.
-
-For `left` and `right`, the absence of a file wins. Use `left-else-right` to keep files that exist only on the right.
-
-## Sync
-
-A replica is one copy of a project or of the shared state on one cluster. Commands that sync replicas name them as sides: `<context>[/<namespace>]`, e.g. `colima-k8s` or `fortress-dev/tkendrick`. The namespace defaults to the namespace of the global options.
-
-- A **handoff** is a one-way sync from a source replica to a target replica.
-- A **merge** is a two-way sync. Both replicas end with the same merged content.
-- A **diff** prints the plan of a merge and changes nothing.
-
-All sync commands run on the local machine. Data moves through `kubectl exec` streams between the clusters.
-
-### How a merge works
-
-For each candidate file, dev compares the two replicas:
-
-- Identical content on both sides: no action.
-- The file exists on one side only, or the content differs: dev applies the matching rule.
-- A differing file that matches no rule: dev skips it and prints it under "unmatched".
-
-An `exclude` rule skips its files without a warning. dev recognizes `exclude` by name, and does not read these files.
-
-There is no common base state. dev cannot tell "deleted on one side" from "never existed on the other side". The strategies decide how to treat a missing side.
-
-dev reads the files that a strategy needs into a private temporary directory on the local machine (mode 700), and deletes it when the command exits. It writes the result to each side whose content differs from the result.
-
-- File mode: the mode of the side whose content won, or the left mode for merged content.
-- Symlinks: the link target is the content.
-- Directories: rules match files. dev creates parent directories as needed.
-
-In a handoff, every matched rule uses the `left` strategy, except `exclude` rules. The source is the left side. So the target ends as a copy of the source for the matched files, and the plan lists every deletion on the target.
-
-The plan lists each differing file with its strategy and action, the unmatched files grouped by directory, the refusals, and the total size of the files to write. A merge refuses if a strategy reports a conflict, or if two state rules of equal rank match one file. A diff then exits with a non-zero status.
-
-### State commands
-
-```bash
-dev state diff --left colima-k8s --right fortress-dev
-dev state merge --left colima-k8s --right fortress-dev
-dev state handoff --from colima-k8s --to fortress-dev [--dry-run]
-dev state status [<project>]
-```
-
-The candidate files are the files in the persisted subdirectories of the state volume. The state config of the local dotfiles decides the persisted set and the rules.
-
-State commands run in a helper pod that mounts the state volume. They do not require stopped project containers, because every project container of a namespace mounts the state volume. So a state merge can copy a file while a tool writes it.
-
-`dev state status` lists the files of a running project container that a restart loses: files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories. It lists only files that changed after the container setup. Use the list to find tools to persist. Without a project name, it uses the only running project container.
-
-Example output of `dev state status`:
-
-```
-Files that a restart of grfn loses (relative to /Users/tkendrick):
-  .local/state/nvim/                                 12 files
-  .config/gh/hosts.yml
-```
-
-### Project sync principles
-
-- History moves through the VCS remote only. No sync copies VCS internals (`.git`, `.jj`).
-- A handoff source must be clean and pushed. The handoff checks this and refuses otherwise. It does not push.
-- Untracked files sync only if a file rule matches them.
-- A sync reports every differing file that it does not sync.
-- Project handoff and project merge refuse if the project container of either side runs. Stop it with `dev project stop`.
-- Every edge case refuses by default. `--allow <kind>` overrides one kind of refusal.
-
-### File rules
-
-The `files` key of the project config holds the file rules. Each line maps a pattern to a strategy:
-
-```
-.pi/agent/sessions/**      left-else-right
-notes/**                   left-else-right
-notes/todo.md              concat-dedupe-left
-scratch/**                 exclude
-grfn/.env                  left
-```
-
-- Patterns use gitignore syntax. Paths are relative to the project root. Patterns cannot contain spaces.
-- The last matching rule wins.
-- Lines that start with `#` are comments. Negated patterns (`!`) are not supported.
-- A pattern that matches a directory, e.g. `scratch/`, applies to every file below it, and later rules cannot override it for those files. Use `scratch/**` to allow later rules to override it.
-
-The candidate files of a project are the files in the project root, except:
-
-- files that a checkout tracks. The remote syncs them.
-- `.git` and `.jj` directories.
-
-A rule matches inside a workspace only if the literal prefix of its pattern names the workspace path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix.
-
-| Path | Tracked | Matched by | Result |
-| --- | --- | --- | --- |
-| `notes/ideas.md` | Outside checkouts | `notes/**` | Synced with `left-else-right` |
-| `notes/todo.md` | Outside checkouts | `notes/todo.md` (last match) | Synced with `concat-dedupe-left` |
-| `scratch/big.bin` | Outside checkouts | `scratch/**` | Not synced, no warning |
-| `tmp/out.csv` | Outside checkouts | Nothing | Not synced, warning if it differs |
-| `grfn/src/main.ts` | Tracked | Nothing | Synced through the remote |
-| `grfn/.env` | Ignored by git | `grfn/.env` | Synced with `left` |
-| `grfn/node_modules/x` | Ignored by git | Nothing (`**/x` would not match either) | Not synced, warning if it differs |
-
-The clean check forbids untracked files that the VCS does not ignore. So the synced files inside a checkout are files that the VCS ignores.
-
-Prefer narrow rules that name directories or files. A broad rule such as `**` also matches large untracked directories outside checkouts. The plan shows the total size of the synced files, so a broad rule is visible before a sync.
-
-### Project commands for sync
-
-```bash
-dev project status grfn [--side <side>]
-dev project diff grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
-dev project merge grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
-dev project handoff grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
-```
-
-`status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the workspaces outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
-
-`merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed workspaces. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
-
-The two keys of the project config are resolved first:
-
-- Identical keys: dev uses them.
-- A differing key: the merge refuses and prints the difference, unless the flag of the key names a strategy. `--config-strategy` resolves `project.yaml`, and `--files-strategy` resolves `files`.
-- dev validates the result, and writes it to both sides.
-
-With "last matching rule wins", the order of concatenated rules matters. `concat-dedupe-left` places the left rules first, so the right rules win on overlapping patterns.
-
-`handoff` makes the target replica a copy of the source replica:
-
-1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, its checkouts must be clean and pushed too, and the source config must have all of its checkouts.
-2. Overwrite the target config and the target project Secret with the source versions.
-3. Create the target volume if it is missing, with the size of the source volume.
-4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing workspaces, and move each workspace to its recorded commit.
-5. Sync the untracked files. Every matched rule uses `left`, except `exclude` rules.
-6. Run the sync hooks of the changed workspaces on the target.
-
-The target container stays stopped. `--dry-run` prints the checks and the file plan, and changes nothing. The file plan of a dry run uses the current checkouts of the target, so the real plan can differ.
-
-Typical use: hand off a project to a server, and let an agent run there overnight.
-
-```bash
-dev project stop grfn
-dev project handoff grfn --from colima-k8s --to fortress-dev
-dev project start grfn --context fortress-dev
-```
-
-Project handoff does not sync the shared state. Use `dev state handoff` for that.
-
-### Override flags
-
-`--allow <kind>[,<kind>...]` overrides refusals of the named kinds. The flag can repeat. Each refusal names its kind. The adapter finding kinds (`unpushed`, `dirty`, `conflicts`, `divergent`) refuse on the source. dev defines these kinds:
-
-| Kind | Meaning |
-| --- | --- |
-| `external-workspace` | A workspace lies outside the project root |
-| `target-loss` | A target checkout has a finding that refuses. The restore loses this work |
-| `checkout-removal` | The handoff removes a checkout from the target config. Its files become untracked files |
-
-With `--allow unpushed`, the restore moves a git branch to its remote-tracking branch, and leaves a workspace without a pushed commit unchanged.
-
-### Helper pods
-
-A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It has no BuildKit sidecar, no cache volume and no state volume, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
-
-`status`, `diff` and the checkout commands run in the project container if it runs, and in a helper pod otherwise.
-
-## Backup and restore
-
-Backups archive, while handoffs synchronize. There are two kinds of backup.
-
-A namespace backup holds the data that all projects share:
-
-- the state volume
-- the `dev-env`, `dev-plugins` and `dev-ssh-identity` Secrets
-- the Secrets that `dev env mount` added, and the list of mounted Secrets
-
-```bash
-dev backup create                          # write ./dev-backup-<namespace>-<context>-<time>.tar.gz
-dev backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
-```
-
-`dev backup restore` replaces the state volume and these Secrets. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
-
-A project backup holds a snapshot of one stopped project replica:
-
-- the project config and the project Secret
-- the size of the project volume
-- the workspace state of each checkout
-- the untracked files that the file rules match, except `exclude` rules
-
-```bash
-dev project backup create grfn [<file>]
-dev project backup restore grfn <file>
-```
-
-A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`). A project backup can be restored under another project name.
-
-`create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
-
-The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml`, `files.rules`, `secret.json`, `manifests` and a `files/` directory.
-
-### Risks
-
-- State handoff and state merge run while project containers run. They can copy a state file while a tool writes it.
-- A project container can start during a handoff or project merge, e.g. from a second terminal. No lock prevents this.
-- A merge has no base state. A file deleted on one side returns, unless a strategy deletes it.
-- A merge writes the files that it merges, including secret files such as `.env`, to a private temporary directory on the local machine. A killed process can leave it behind.
-- Several project containers write the state volume at the same time. Tools without file locks can damage their files.
-
 ## Projects
 
 ### Project resources
@@ -597,15 +361,251 @@ dev plugins reset                          # remove all files
 
 The project containers run the plugins when they start. Run `dev project restart <name>` to apply changes now. The containers run only `config` files and `env` files. They do not run `packages` files.
 
+## Merge strategies
+
+A strategy merges two versions of one file. Strategies are executables in `config/dev/merge-strategies/`. They run on the local machine.
+
+```
+<strategy> <left-path|""> <right-path|"">
+  exit 0  stdout is the merged file. dev writes it to both sides
+  exit 1  conflict. The merge refuses
+  exit 2  skip. dev leaves both sides unchanged
+  exit 3  delete. dev deletes the file on both sides
+```
+
+An empty argument means that the file does not exist on that side.
+
+| Strategy | Behavior |
+| --- | --- |
+| `left` | Take the left file. If the left file is missing, delete the file |
+| `right` | Take the right file. If the right file is missing, delete the file |
+| `left-else-right` | Take the left file. If the left file is missing, take the right file |
+| `right-else-left` | Take the right file. If the right file is missing, take the left file |
+| `exclude` | Skip |
+| `concat-left` | Concatenate the lines, left lines first |
+| `concat-right` | Concatenate the lines, right lines first |
+| `concat-dedupe-left` | Concatenate the lines, left lines first, and drop later duplicate lines |
+| `concat-dedupe-right` | Concatenate the lines, right lines first, and drop later duplicate lines |
+| `zsh-history` | Merge the entries of two zsh history files, drop duplicate entries, and sort them by timestamp |
+
+`zsh-history` exists because line-based merges break multi-line entries. A zsh history entry starts with `: <timestamp>:<duration>;`, and a line that ends with a backslash continues on the next line.
+
+For `left` and `right`, the absence of a file wins. Use `left-else-right` to keep files that exist only on the right.
+
+## Sync
+
+A replica is one copy of a project or of the shared state on one cluster. Commands that sync replicas name them as sides: `<context>[/<namespace>]`, e.g. `colima-k8s` or `fortress-dev/tkendrick`. The namespace defaults to the namespace of the global options.
+
+- A **handoff** is a one-way sync from a source replica to a target replica.
+- A **merge** is a two-way sync. Both replicas end with the same merged content.
+- A **diff** prints the plan of a merge and changes nothing.
+
+All sync commands run on the local machine. Data moves through `kubectl exec` streams between the clusters.
+
+### How a merge works
+
+For each candidate file, dev compares the two replicas:
+
+- Identical content on both sides: no action.
+- The file exists on one side only, or the content differs: dev applies the matching rule.
+- A differing file that matches no rule: dev skips it and prints it under "unmatched".
+
+An `exclude` rule skips its files without a warning. dev recognizes `exclude` by name, and does not read these files.
+
+There is no common base state. dev cannot tell "deleted on one side" from "never existed on the other side". The strategies decide how to treat a missing side.
+
+dev reads the files that a strategy needs into a private temporary directory on the local machine (mode 700), and deletes it when the command exits. It writes the result to each side whose content differs from the result.
+
+- File mode: the mode of the side whose content won, or the left mode for merged content.
+- Symlinks: the link target is the content.
+- Directories: rules match files. dev creates parent directories as needed.
+
+In a handoff, every matched rule uses the `left` strategy, except `exclude` rules. The source is the left side. So the target ends as a copy of the source for the matched files, and the plan lists every deletion on the target.
+
+The plan lists each differing file with its strategy and action, the unmatched files grouped by directory, the refusals, and the total size of the files to write. A merge refuses if a strategy reports a conflict, or if two state rules of equal rank match one file. A diff then exits with a non-zero status.
+
+### State commands
+
+```bash
+dev state diff --left colima-k8s --right fortress-dev
+dev state merge --left colima-k8s --right fortress-dev
+dev state handoff --from colima-k8s --to fortress-dev [--dry-run]
+dev state status [<project>]
+```
+
+The candidate files are the files in the persisted subdirectories of the state volume. The state config of the local dotfiles decides the persisted set and the rules.
+
+State commands run in a helper pod that mounts the state volume. They do not require stopped project containers, because every project container of a namespace mounts the state volume. So a state merge can copy a file while a tool writes it.
+
+`dev state status` lists the files of a running project container that a restart loses: files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories. It lists only files that changed after the container setup. Use the list to find tools to persist. Without a project name, it uses the only running project container.
+
+Example output of `dev state status`:
+
+```
+Files that a restart of grfn loses (relative to /Users/tkendrick):
+  .local/state/nvim/                                 12 files
+  .config/gh/hosts.yml
+```
+
+### Project sync principles
+
+- History moves through the VCS remote only. No sync copies VCS internals (`.git`, `.jj`).
+- A handoff source must be clean and pushed. The handoff checks this and refuses otherwise. It does not push.
+- Untracked files sync only if a file rule matches them.
+- A sync reports every differing file that it does not sync.
+- Project handoff and project merge refuse if the project container of either side runs. Stop it with `dev project stop`.
+- Every edge case refuses by default. `--allow <kind>` overrides one kind of refusal.
+
+### File rules
+
+The `files` key of the project config holds the file rules. Each line maps a pattern to a strategy:
+
+```
+.pi/agent/sessions/**      left-else-right
+notes/**                   left-else-right
+notes/todo.md              concat-dedupe-left
+scratch/**                 exclude
+grfn/.env                  left
+```
+
+- Patterns use gitignore syntax. Paths are relative to the project root. Patterns cannot contain spaces.
+- The last matching rule wins.
+- Lines that start with `#` are comments. Negated patterns (`!`) are not supported.
+- A pattern that matches a directory, e.g. `scratch/`, applies to every file below it, and later rules cannot override it for those files. Use `scratch/**` to allow later rules to override it.
+
+The candidate files of a project are the files in the project root, except:
+
+- files that a checkout tracks. The remote syncs them.
+- `.git` and `.jj` directories.
+
+A rule matches inside a workspace only if the literal prefix of its pattern names the workspace path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix.
+
+| Path | Tracked | Matched by | Result |
+| --- | --- | --- | --- |
+| `notes/ideas.md` | Outside checkouts | `notes/**` | Synced with `left-else-right` |
+| `notes/todo.md` | Outside checkouts | `notes/todo.md` (last match) | Synced with `concat-dedupe-left` |
+| `scratch/big.bin` | Outside checkouts | `scratch/**` | Not synced, no warning |
+| `tmp/out.csv` | Outside checkouts | Nothing | Not synced, warning if it differs |
+| `grfn/src/main.ts` | Tracked | Nothing | Synced through the remote |
+| `grfn/.env` | Ignored by git | `grfn/.env` | Synced with `left` |
+| `grfn/node_modules/x` | Ignored by git | Nothing (`**/x` would not match either) | Not synced, warning if it differs |
+
+The clean check forbids untracked files that the VCS does not ignore. So the synced files inside a checkout are files that the VCS ignores.
+
+Prefer narrow rules that name directories or files. A broad rule such as `**` also matches large untracked directories outside checkouts. The plan shows the total size of the synced files, so a broad rule is visible before a sync.
+
+### Project commands for sync
+
+```bash
+dev project status grfn [--side <side>]
+dev project diff grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
+dev project merge grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
+dev project handoff grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
+```
+
+`status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the workspaces outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
+
+`merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed workspaces. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
+
+The two keys of the project config are resolved first:
+
+- Identical keys: dev uses them.
+- A differing key: the merge refuses and prints the difference, unless the flag of the key names a strategy. `--config-strategy` resolves `project.yaml`, and `--files-strategy` resolves `files`.
+- dev validates the result, and writes it to both sides.
+
+With "last matching rule wins", the order of concatenated rules matters. `concat-dedupe-left` places the left rules first, so the right rules win on overlapping patterns.
+
+`handoff` makes the target replica a copy of the source replica:
+
+1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, its checkouts must be clean and pushed too, and the source config must have all of its checkouts.
+2. Overwrite the target config and the target project Secret with the source versions.
+3. Create the target volume if it is missing, with the size of the source volume.
+4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing workspaces, and move each workspace to its recorded commit.
+5. Sync the untracked files. Every matched rule uses `left`, except `exclude` rules.
+6. Run the sync hooks of the changed workspaces on the target.
+
+The target container stays stopped. `--dry-run` prints the checks and the file plan, and changes nothing. The file plan of a dry run uses the current checkouts of the target, so the real plan can differ.
+
+Typical use: hand off a project to a server, and let an agent run there overnight.
+
+```bash
+dev project stop grfn
+dev project handoff grfn --from colima-k8s --to fortress-dev
+dev project start grfn --context fortress-dev
+```
+
+Project handoff does not sync the shared state. Use `dev state handoff` for that.
+
+### Override flags
+
+`--allow <kind>[,<kind>...]` overrides refusals of the named kinds. The flag can repeat. Each refusal names its kind. The adapter finding kinds (`unpushed`, `dirty`, `conflicts`, `divergent`) refuse on the source. dev defines these kinds:
+
+| Kind | Meaning |
+| --- | --- |
+| `external-workspace` | A workspace lies outside the project root |
+| `target-loss` | A target checkout has a finding that refuses. The restore loses this work |
+| `checkout-removal` | The handoff removes a checkout from the target config. Its files become untracked files |
+
+With `--allow unpushed`, the restore moves a git branch to its remote-tracking branch, and leaves a workspace without a pushed commit unchanged.
+
+### Helper pods
+
+A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It has no BuildKit sidecar, no cache volume and no state volume, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
+
+`status`, `diff` and the checkout commands run in the project container if it runs, and in a helper pod otherwise.
+
+### Risks
+
+- State handoff and state merge run while project containers run. They can copy a state file while a tool writes it.
+- A project container can start during a handoff or project merge, e.g. from a second terminal. No lock prevents this.
+- A merge has no base state. A file deleted on one side returns, unless a strategy deletes it.
+- A merge writes the files that it merges, including secret files such as `.env`, to a private temporary directory on the local machine. A killed process can leave it behind.
+- Several project containers write the state volume at the same time. Tools without file locks can damage their files.
+
+## Backup and restore
+
+Backups archive, while handoffs synchronize. There are two kinds of backup.
+
+A namespace backup holds the data that all projects share:
+
+- the state volume
+- the `dev-env`, `dev-plugins` and `dev-ssh-identity` Secrets
+- the Secrets that `dev env mount` added, and the list of mounted Secrets
+
+```bash
+dev backup create                          # write ./dev-backup-<namespace>-<context>-<time>.tar.gz
+dev backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
+```
+
+`dev backup restore` replaces the state volume and these Secrets. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
+
+A project backup holds a snapshot of one stopped project replica:
+
+- the project config and the project Secret
+- the size of the project volume
+- the workspace state of each checkout
+- the untracked files that the file rules match, except `exclude` rules
+
+```bash
+dev project backup create grfn [<file>]
+dev project backup restore grfn <file>
+```
+
+A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`). A project backup can be restored under another project name.
+
+`create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
+
+The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml`, `files.rules`, `secret.json`, `manifests` and a `files/` directory.
+
 ## Namespace commands
 
 ```bash
 dev status          # settings, projects, state volume and registry tags
 dev reset           # delete all projects, the state volume, and the env and plugin secrets
-dev destroy         # also delete the registry, the settings, the SSH keys and the SSH host entries
+dev destroy         # also delete the registry, the settings and the SSH keys
 ```
 
-`dev reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry, the settings and both SSH keys.
+Both commands remove the SSH host entries of the projects. `dev reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry, the settings and both SSH keys.
 
 `dev reset` and `dev destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 
@@ -667,8 +667,16 @@ The image declares Dev Container metadata, so a project can use it as a base ima
 
 When a Dev Container starts, it registers the dotfiles configuration in the home directory. It does not start the SSH server.
 
+## Development
+
+- `bin/dev` parses the arguments and sources the libraries in `lib/dev/`.
+- `lib/dev/pod.sh` holds the commands that run in a project container or a helper pod. `dev` sends it with each `kubectl exec`, so the pod runs the same version as the local machine. The VCS adapters run from the dotfiles in the image.
+- `tests/dev/run [<pattern>]` tests the strategies, the rule matching, the config validation, the VCS adapters and the merge engine. It uses local directories as sides, and needs no cluster.
+- `zsh-completions/_dev` completes the commands, the options, the project names and the sides.
+
 ## Limitations
 
+- File names that contain the ASCII control characters 0x1E or 0x1F cannot sync. A scan refuses them.
 - A project container loses tools that `mise use` adds when it restarts. Add the tools to `config/mise/mise.toml` and run `dev build` instead.
 - A project container loses the caches in `~/.cache` when it restarts.
 - The `sandbox` command has no effect on Linux. It runs the command without restrictions.

@@ -1,0 +1,157 @@
+#compdef dev
+#description build and run per-project dev containers in a Kubernetes cluster
+
+_dev_dotfiles_path() {
+  echo "${${:-$(command -v dev)}:A:h:h}"
+}
+
+# Print the global options of the command line, for the cluster queries
+_dev_global_args() {
+  local index
+  for (( index = 2; index < CURRENT; index++ )); do
+    case "$words[index]" in
+      --kubeconfig|--context|--namespace) print -r -- "$words[index]" "$words[index + 1]" ;;
+    esac
+  done
+}
+
+_dev_projects() {
+  local -a projects
+  projects=(${${(f)"$(dev project list ${=$(_dev_global_args)} 2>/dev/null | tail -n +2)"}%% *})
+  _describe 'project' projects
+}
+
+_dev_sides() {
+  local -a contexts
+  contexts=(${(f)"$(kubectl config get-contexts --output name 2>/dev/null)"})
+  _describe 'side (<context>[/<namespace>])' contexts
+}
+
+_dev_executables() {
+  local -a names
+  names=(${(f)"$(cd "$(_dev_dotfiles_path)/config/dev/$1" 2>/dev/null && print -l -- *(N*))"})
+  _describe "$2" names
+}
+
+# Print the options of a command, as in bin/dev
+_dev_command_options() {
+  case "$1" in
+    build) print -- --node --registry-port --retain-builder --prune ;;
+    "registry prune") print -- --dry-run ;;
+    "registry logs") print -- --follow ;;
+    reset|destroy) print -- --yes ;;
+    "env "*) print -- --secret --project --replace ;;
+    "ssh-key generate"|"ssh-key set") print -- --force ;;
+    "backup create") print -- --overwrite ;;
+    "backup restore") print -- --force --yes --node ;;
+    "project create") print -- --storage --template ;;
+    "project edit") print -- --files ;;
+    "project delete") print -- --keep-volume --yes ;;
+    "project start") print -- --ssh-public-key --ssh-port --node --registry-port ;;
+    "project port-forward") print -- --address ;;
+    "project logs") print -- --container --follow ;;
+    "project checkout add") print -- --vcs --url --overwrite ;;
+    "project checkout adopt") print -- --vcs --url ;;
+    "project checkout remove") print -- --keep-files ;;
+    "project status") print -- --side ;;
+    "project diff"|"project merge") print -- --left --right --config-strategy --files-strategy ;;
+    "project handoff") print -- --from --to --dry-run --allow ;;
+    "project backup create") print -- --overwrite --allow ;;
+    "project backup restore") print -- --allow --yes ;;
+    "state diff"|"state merge") print -- --left --right ;;
+    "state handoff") print -- --from --to --dry-run ;;
+  esac
+}
+
+_dev() {
+  local -a positionals
+  local index
+  for (( index = 2; index < CURRENT; index++ )); do
+    case "$words[index]" in
+      --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-public-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+        (( index++ ))
+        ;;
+      -*) ;;
+      *) positionals+=("$words[index]") ;;
+    esac
+  done
+
+  case "$words[CURRENT - 1]" in
+    --kubeconfig|--template|--ssh-public-key) _files; return ;;
+    --context|--from|--to|--left|--right|--side) _dev_sides; return ;;
+    --project) _dev_projects; return ;;
+    --vcs) _dev_executables vcs-adapters 'VCS adapter'; return ;;
+    --config-strategy|--files-strategy) _dev_executables merge-strategies strategy; return ;;
+    --container) _values container dev buildkitd prepare-volumes; return ;;
+    --allow) _values -s , kind unpushed dirty conflicts divergent external-workspace target-loss checkout-removal; return ;;
+    --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url) return ;;
+  esac
+
+  local -a commands
+  case "${#positionals}" in
+    0)
+      commands=(
+        'build:build the image and push it to the registry'
+        'registry:manage the image registry'
+        'status:show the settings, projects, state volume and registry tags'
+        'reset:delete all projects, the state volume, and the env and plugin secrets'
+        'destroy:delete everything'
+        'env:manage the env var secrets'
+        'plugins:manage the install plugins'
+        'ssh-key:manage the outbound SSH key'
+        'backup:back up the state volume and the namespace secrets'
+        'project:manage projects'
+        'state:sync the shared state'
+      )
+      _describe 'command' commands
+      return
+      ;;
+    1)
+      case "$positionals[1]" in
+        registry) commands=(prune logs) ;;
+        env) commands=(list get set unset import edit mount unmount) ;;
+        plugins) commands=(sync list reset) ;;
+        ssh-key) commands=(generate set show) ;;
+        backup) commands=(create restore) ;;
+        project) commands=(create list show edit delete start stop restart shell port-forward logs proxy hook checkout status diff merge handoff backup) ;;
+        state) commands=(status diff merge handoff) ;;
+      esac
+      if (( ${#commands} )); then
+        _describe 'subcommand' commands
+        return
+      fi
+      ;;
+    2)
+      case "$positionals[1] $positionals[2]" in
+        "project checkout") _values subcommand add adopt remove list; return ;;
+        "project backup") _values subcommand create restore; return ;;
+        "project hook") _values hook sync; return ;;
+        "project "(show|edit|delete|start|stop|restart|shell|port-forward|logs|proxy|status|diff|merge|handoff)) _dev_projects; return ;;
+        "state status") _dev_projects; return ;;
+        "plugins sync"|"env import"|"backup restore"|"ssh-key set") _files; return ;;
+      esac
+      ;;
+    3)
+      case "$positionals[1] $positionals[2] $positionals[3]" in
+        "project checkout "*|"project backup "*) _dev_projects; return ;;
+        "project hook sync") _dev_projects; return ;;
+      esac
+      ;;
+  esac
+
+  local key="${(j: :)positionals[1,3]}"
+  case "$positionals[1]" in
+    build|status|reset|destroy) key="$positionals[1]" ;;
+    project) [[ "$positionals[2]" == (checkout|backup) ]] || key="${(j: :)positionals[1,2]}" ;;
+    *) key="${(j: :)positionals[1,2]}" ;;
+  esac
+  local -a options
+  options=(${=$(_dev_command_options "$key")} --kubeconfig --context --namespace --help)
+  if [[ "$PREFIX" == -* ]]; then
+    _describe 'option' options
+  elif [[ "$key" == "project backup restore" || "$key" == "project backup create" ]]; then
+    _files
+  fi
+}
+
+_dev "$@"
