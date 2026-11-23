@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<USAGE
+Usage: $(basename "$0") <left-path> <right-path>
+
+Merge strategy for "dev state" and "dev project" merges: take the right file. If the right file is missing, delete the file.
+
+An empty path means that the file does not exist on that side.
+
+Exit status:
+  0  stdout is the merged file
+  1  conflict, or invalid arguments
+  2  skip: leave both sides unchanged
+  3  delete the file on both sides
+USAGE
+}
+
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then
+  usage
+  exit 0
+fi
+if [[ $# -ne 2 || ( -z "$1" && -z "$2" ) ]]; then
+  usage >&2
+  exit 1
+fi
+
+[[ -n "$2" ]] || exit 3
+cat -- "$2"

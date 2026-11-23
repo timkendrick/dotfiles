@@ -92,6 +92,64 @@ The image must not ship files in a persisted subdirectory, because the mount hid
 
 Several project containers can write the same state file at the same time. Tools that lock a file during a write (e.g. zsh history) handle this. Other tools can damage their files.
 
+### State config
+
+The state config in `config/dev/state/` mirrors the layout of `~/.local/state`. Each file in it is a rule: its path is a path pattern, and its content is the strategy that merges the matching state files (see "Merge strategies"). A rule file is usually a symlink to a strategy in `config/dev/merge-strategies/`. It can also be a custom executable.
+
+```
+config/dev/state/
+  zsh/history            -> ../../merge-strategies/zsh-history
+  node/repl_history      -> ../../merge-strategies/concat-dedupe-left
+  ssh/known_hosts        -> ../../merge-strategies/concat-dedupe-left
+  dev/**                 -> ../../merge-strategies/exclude
+```
+
+- The top-level directories are the persisted subdirectories. Their names must be literal.
+- A persisted directory needs at least one rule file. Use a `**` rule with `exclude` to persist a directory without merging it.
+- Each path component of a rule is a glob. `*` and `?` match within one component, `[...]` matches one character, and a `**` component matches any number of components.
+- The rule with more path components wins. With equal components, a literal last component beats a glob, which beats `**`. If two such rules tie, the merge refuses.
+- A state file whose name contains `*`, `?` or `[` cannot have a literal rule.
+
+Worked example with the rules above, plus `nvim/*.log -> exclude`:
+
+| File | Matching rules | Winner |
+| --- | --- | --- |
+| `zsh/history` | `zsh/history` | `zsh-history` |
+| `dev/sshd/ssh_host_ed25519_key` | `dev/**` | `exclude` |
+| `nvim/lsp.log` | `nvim/*.log` | `exclude` |
+| `nvim/shada/main.shada` | None | Not merged. A warning if it differs |
+
+## Merge strategies
+
+A strategy merges two versions of one file. Strategies are executables in `config/dev/merge-strategies/`. They run on the local machine.
+
+```
+<strategy> <left-path|""> <right-path|"">
+  exit 0  stdout is the merged file. dev writes it to both sides
+  exit 1  conflict. The merge refuses
+  exit 2  skip. dev leaves both sides unchanged
+  exit 3  delete. dev deletes the file on both sides
+```
+
+An empty argument means that the file does not exist on that side.
+
+| Strategy | Behavior |
+| --- | --- |
+| `left` | Take the left file. If the left file is missing, delete the file |
+| `right` | Take the right file. If the right file is missing, delete the file |
+| `left-else-right` | Take the left file. If the left file is missing, take the right file |
+| `right-else-left` | Take the right file. If the right file is missing, take the left file |
+| `exclude` | Skip |
+| `concat-left` | Concatenate the lines, left lines first |
+| `concat-right` | Concatenate the lines, right lines first |
+| `concat-dedupe-left` | Concatenate the lines, left lines first, and drop later duplicate lines |
+| `concat-dedupe-right` | Concatenate the lines, right lines first, and drop later duplicate lines |
+| `zsh-history` | Merge the entries of two zsh history files, drop duplicate entries, and sort them by timestamp |
+
+`zsh-history` exists because line-based merges break multi-line entries. A zsh history entry starts with `: <timestamp>:<duration>;`, and a line that ends with a backslash continues on the next line.
+
+For `left` and `right`, the absence of a file wins. Use `left-else-right` to keep files that exist only on the right.
+
 ## Projects
 
 ### Project resources

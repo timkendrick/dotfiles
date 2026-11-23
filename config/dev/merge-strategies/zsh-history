@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<USAGE
+Usage: $(basename "$0") <left-path> <right-path>
+
+Merge strategy for "dev state" and "dev project" merges: merge two zsh history files.
+
+The strategy reads the entries of both files, drops later duplicate entries, and sorts the entries by
+timestamp. An entry of the extended history format starts with ": <timestamp>:<duration>;". A line
+that ends with a backslash continues on the next line. Other lines become entries with the timestamp
+of the entry before them.
+
+An empty path means that the file does not exist on that side.
+
+Exit status:
+  0  stdout is the merged file
+  1  conflict, or invalid arguments
+USAGE
+}
+
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then
+  usage
+  exit 0
+fi
+if [[ $# -ne 2 || ( -z "$1" && -z "$2" ) ]]; then
+  usage >&2
+  exit 1
+fi
+
+files=()
+for path in "$1" "$2"; do
+  [[ -z "$path" ]] || files+=("$path")
+done
+
+# Print each new entry as "<timestamp> TAB <sequence> TAB <entry>", with the line breaks of the entry
+# replaced by \001, then sort by timestamp and restore the line breaks
+export LC_ALL=C
+awk '
+  function flush() {
+    if (has_entry && !(entry in seen)) {
+      seen[entry] = 1
+      encoded = entry
+      gsub(/\n/, "\001", encoded)
+      printf "%d\t%d\t%s\n", timestamp, sequence++, encoded
+    }
+    has_entry = 0
+  }
+  FNR == 1 {
+    flush()
+    continuing = 0
+    timestamp = 0
+  }
+  {
+    if (continuing) {
+      entry = entry "\n" $0
+    } else {
+      flush()
+      if ($0 ~ /^: [0-9]+:[0-9]+;/) {
+        split(substr($0, 3), parts, ":")
+        timestamp = parts[1] + 0
+      }
+      entry = $0
+      has_entry = 1
+    }
+    continuing = ($0 ~ /\\$/)
+  }
+  END { flush() }
+' "${files[@]}" | sort -t "$(printf '\t')" -k1,1n -k2,2n | cut -f3- | tr '\001' '\n'

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TESTS_PATH="$(realpath "$(dirname "$0")")"
+DOTFILES_PATH="$(realpath "$TESTS_PATH/../..")"
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [<pattern>]
+
+Run the tests of the dev command that need no cluster: the merge strategies, the rule matching, the
+config validation, the VCS adapters and the merge engine with local directories as sides.
+
+Arguments:
+  <pattern>   Run only the tests whose names contain <pattern>
+
+Options:
+  -h, --help  Show this help message and exit
+
+Set NO_COLOR to print the results without colors.
+EOF
+}
+
+report() {
+  echo "$*" >&2
+}
+
+color() {
+  local code="$1"
+  shift
+  if [[ -z "${NO_COLOR:-}" && -t 2 ]]; then
+    printf '\033[%sm%s\033[0m' "$code" "$*"
+  else
+    printf '%s' "$*"
+  fi
+}
+
+filter=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    -*) report "Unknown option: $1"; usage >&2; exit 1 ;;
+    *)
+      [[ -z "$filter" ]] || { usage >&2; exit 1; }
+      filter="$1"
+      shift
+      ;;
+  esac
+done
+
+# shellcheck source=lib/dev/constants.sh
+source "$DOTFILES_PATH/lib/dev/constants.sh"
+for library in common registry build workload project namespace env plugins sshkey state engine sync backup; do
+  # shellcheck source=/dev/null
+  source "$LIB_PATH/$library.sh"
+done
+# shellcheck source=tests/dev/assert.sh
+source "$TESTS_PATH/assert.sh"
+
+for file in "$TESTS_PATH"/test_*.sh; do
+  # shellcheck source=/dev/null
+  source "$file"
+done
+
+passed=0
+failed=0
+for name in $(declare -F | awk '{print $3}' | grep '^test_' | sort); do
+  [[ -z "$filter" || "$name" == *"$filter"* ]] || continue
+  if (
+    set -euo pipefail
+    test_dir="$(mktemp -d)"
+    trap 'rm -rf "$test_dir"' EXIT
+    cd "$test_dir"
+    "$name"
+  ) >"${TMPDIR:-/tmp}/dev-test-output" 2>&1; then
+    passed=$((passed + 1))
+    report "$(color 32 PASS) $name"
+  else
+    failed=$((failed + 1))
+    report "$(color 31 FAIL) $name"
+    sed 's/^/    /' "${TMPDIR:-/tmp}/dev-test-output" >&2
+  fi
+done
+rm -f "${TMPDIR:-/tmp}/dev-test-output"
+report "$passed passed, $failed failed"
+[[ "$failed" -eq 0 ]]

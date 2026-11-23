@@ -14,3 +14,112 @@ persisted_state_dirs() {
     echo "$name"
   done
 }
+
+# Print the strategy name of a rule file: the name of the strategy that a symlink points to, or
+# "custom" for another executable
+rule_strategy_name() {
+  local path="$1"
+  local resolved
+  resolved="$(realpath "$path")"
+  if [[ -L "$path" && "${resolved%/*}" == "$(realpath "$STRATEGIES_PATH")" ]]; then
+    echo "${resolved##*/}"
+  else
+    echo custom
+  fi
+}
+
+# Write the rules of the state config to a file, as records of "<pattern> US <strategy> US <executable>"
+# Exit with an error if the state config is not valid.
+write_state_rules() {
+  local output="$1"
+  : >"$output"
+  local dir
+  for dir in $(persisted_state_dirs); do
+    local count=0 path pattern
+    while IFS= read -r -d '' path; do
+      pattern="${path#"$STATE_CONFIG_PATH"/}"
+      [[ "$pattern" != *$RS* && "$pattern" != *$US* ]] || die "state config: invalid rule name: $pattern"
+      [[ -f "$path" && -x "$path" ]] || die "state config: $pattern: rule files must be executable strategies"
+      printf '%s%s%s%s%s%s' "$pattern" "$US" "$(rule_strategy_name "$path")" "$US" "$path" "$RS" >>"$output"
+      count=$((count + 1))
+    done < <(find "$STATE_CONFIG_PATH/$dir" \( -type f -o -type l \) -print0 | LC_ALL=C sort -z)
+    [[ "$count" -gt 0 ]] || die "state config: $dir: a persisted directory needs at least one rule file"
+  done
+}
+
+# Match paths against state rules
+# Reads paths as RS-terminated records on stdin, and prints "<path> US <result> RS" records, where
+# <result> is the index of the winning rule (from 1), "none", or "ambiguous:<pattern>,<pattern>".
+# Each path component of a rule is a glob: "*" and "?" match within one component, "[...]" matches
+# one character, and a "**" component matches any number of components. The rule with more
+# components wins. With equal components, a literal last component beats a glob, which beats "**".
+match_state_rules() {
+  local rules_file="$1"
+  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v rules_file="$rules_file" '
+    function glob_to_regex(glob,    regex, index_, char, end_) {
+      regex = ""
+      for (index_ = 1; index_ <= length(glob); index_++) {
+        char = substr(glob, index_, 1)
+        if (char == "*") {
+          regex = regex "[^/]*"
+        } else if (char == "?") {
+          regex = regex "[^/]"
+        } else if (char == "[") {
+          end_ = index(substr(glob, index_ + 1), "]")
+          if (end_ <= 1) {
+            regex = regex "\\["
+          } else {
+            bracket = substr(glob, index_ + 1, end_ - 1)
+            if (substr(bracket, 1, 1) == "!") bracket = "^" substr(bracket, 2)
+            regex = regex "[" bracket "]"
+            index_ += end_
+          }
+        } else if (index("\\.+(){}|^$", char) > 0) {
+          regex = regex "\\" char
+        } else {
+          regex = regex char
+        }
+      }
+      return regex
+    }
+    BEGIN {
+      while ((getline record < rules_file) > 0) {
+        rule_count++
+        split(record, fields, FS)
+        pattern[rule_count] = fields[1]
+        count = split(fields[1], components, "/")
+        regex = "^"
+        for (component = 1; component <= count; component++) {
+          last = (component == count)
+          if (components[component] == "**") {
+            regex = regex (last ? ".*" : "([^/]+/)*")
+          } else {
+            regex = regex glob_to_regex(components[component]) (last ? "" : "/")
+          }
+        }
+        rule_regex[rule_count] = regex "$"
+        if (components[count] == "**") class = 0
+        else if (components[count] ~ /[*?[]/) class = 1
+        else class = 2
+        rank[rule_count] = count * 3 + class
+      }
+    }
+    {
+      best = 0
+      tied = ""
+      for (rule = 1; rule <= rule_count; rule++) {
+        if ($0 !~ rule_regex[rule]) continue
+        if (best == 0 || rank[rule] > rank[best]) {
+          best = rule
+          tied = ""
+        } else if (rank[rule] == rank[best]) {
+          tied = tied "," pattern[rule]
+        }
+      }
+      if (best == 0) result = "none"
+      else if (tied != "") result = "ambiguous:" pattern[best] tied
+      else result = best
+      printf "%s%s%s%s", $0, FS, result, RS
+    }
+  '
+}
