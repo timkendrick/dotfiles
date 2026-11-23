@@ -9,6 +9,8 @@ project:
     NVIM_SESSION_DIR: ${PROJECT_DIR}/.nvim/sessions
     # Scope agent sessions to the project directory
     PI_CODING_AGENT_SESSION_DIR: ${PROJECT_DIR}/.pi/agent/sessions
+    # Keep the pnpm store on the project volume, so that pnpm can hard-link packages
+    PNPM_CONFIG_STORE_DIR: ${PROJECT_DIR}/.pnpm-store
   checkouts: []
 files: |
   .pi/agent/sessions/** left-else-right

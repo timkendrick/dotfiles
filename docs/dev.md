@@ -173,23 +173,10 @@ The project container also gets these env vars:
 | --- | --- |
 | `DEV_PROJECT` | The project name |
 | `DEV_PROJECT_ROOT` | The project root |
-| `PNPM_CONFIG_STORE_DIR` | `<project root>/.pnpm-store`, so that pnpm can hard-link packages on the project volume |
 
 ### Project templates
 
-`dev project create --template <file>` seeds the project config from a YAML file with the keys `project` (the `project.yaml` content) and `files` (the file rules). `dev` replaces `${PROJECT_NAME}` with the project name, and `${PROJECT_DIR}` with the project root. Without `--template`, the config has no env vars, checkouts or rules.
-
-`config/dev/project-templates/default.yaml` is an example. It keeps the agent sessions on the project volume:
-
-```yaml
-project:
-  env:
-    PI_CODING_AGENT_SESSION_DIR: ${PROJECT_DIR}/.pi/agent/sessions
-  checkouts: []
-files: |
-  .pi/agent/sessions/** left-else-right
-  .pnpm-store/**        exclude
-```
+`dev project create --template <file>` seeds the project config from a YAML file with the keys `project` (the `project.yaml` content) and `files` (the file rules). `dev` replaces `${PROJECT_NAME}` with the project name, and `${PROJECT_DIR}` with the project root. Without `--template`, the config has no env vars, checkouts or rules. Keep your templates in `config/dev/project-templates/`.
 
 ### Project commands
 

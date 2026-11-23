@@ -182,8 +182,7 @@ project_pod_spec() {
         {name: "DEV_REGISTRY_PUSH", value: $push_host},
         {name: "DEV_REGISTRY_PULL", value: $pull_host},
         {name: "DEV_PROJECT", value: $name},
-        {name: "DEV_PROJECT_ROOT", value: $root},
-        {name: "PNPM_CONFIG_STORE_DIR", value: ($root + "/.pnpm-store")}
+        {name: "DEV_PROJECT_ROOT", value: $root}
       ]
       + (($definition.env // {}) | to_entries | map({name: .key, value: (.value | expand_home)}))
     | .containers[0].volumeMounts += [{name: "project", mountPath: $root}]
