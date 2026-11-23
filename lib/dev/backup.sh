@@ -88,7 +88,7 @@ start_backup_helper() {
 # Print the names of the secrets that a namespace backup contains, one per line
 backup_secret_names() {
   local secret
-  printf '%s\n' "$DEFAULT_ENV_SECRET" "$PLUGINS_SECRET" "$SSH_IDENTITY_SECRET"
+  printf '%s\n' "$DEFAULT_ENV_SECRET" "$PLUGINS_SECRET"
   for secret in $(mounted_env_secrets); do
     echo "$secret"
   done
@@ -178,10 +178,10 @@ cmd_backup_restore() {
     if [[ -f "$archive_dir/secrets/$secret.json" ]]; then
       log "Restoring secret $secret"
       write_secret_data "$secret" "$(cat "$archive_dir/secrets/$secret.json")"
-    elif [[ "$secret" == "$DEFAULT_ENV_SECRET" || "$secret" == "$PLUGINS_SECRET" || "$secret" == "$SSH_IDENTITY_SECRET" ]]; then
+    elif [[ "$secret" == "$DEFAULT_ENV_SECRET" || "$secret" == "$PLUGINS_SECRET" ]]; then
       kube delete secret "$secret" --ignore-not-found >/dev/null
     fi
-  done < <(jq --raw-output '.envSecrets[]' "$archive_dir/manifest.json"; printf '%s\n' "$DEFAULT_ENV_SECRET" "$PLUGINS_SECRET" "$SSH_IDENTITY_SECRET")
+  done < <(jq --raw-output '.envSecrets[]' "$archive_dir/manifest.json"; printf '%s\n' "$DEFAULT_ENV_SECRET" "$PLUGINS_SECRET")
   set_setting env-secrets "$(jq --raw-output '.envSecrets | join(" ")' "$archive_dir/manifest.json")"
   save_settings
   regenerate_all_project_deployments
@@ -214,6 +214,7 @@ cmd_project_backup_create() {
   printf '%s\n' "$source_project_yaml" >"$archive_dir/project.yaml"
   printf '%s\n' "$source_files" >"$archive_dir/files.rules"
   printf '%s\n' "$source_secret" >"$archive_dir/secret.json"
+  printf '%s\n' "$source_ssh_identity" >"$archive_dir/ssh-identity.json"
   cp "$work_dir/manifests" "$archive_dir/manifests"
   jq --null-input \
     --argjson version "$BACKUP_FORMAT_VERSION" \
@@ -231,7 +232,7 @@ cmd_project_backup_create() {
     -- checkout_vcs_args "$source_definition"
   engine_print_plan handoff
   engine_apply_side right "$snapshot"
-  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml files.rules secret.json manifests files
+  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml files.rules secret.json ssh-identity.json manifests files
 }
 
 cmd_project_backup_restore() {
@@ -243,15 +244,21 @@ cmd_project_backup_restore() {
   local archive_dir="$work_dir/archive"
   read_backup_archive "$path" "$archive_dir" project
   local file
-  for file in project.yaml files.rules secret.json manifests; do
+  for file in project.yaml files.rules secret.json ssh-identity.json manifests; do
     [[ -f "$archive_dir/$file" ]] || die "$path has no $file"
   done
+  for file in secret.json ssh-identity.json; do
+    jq --exit-status 'type == "object"' "$archive_dir/$file" >/dev/null || die "$path has an invalid $file"
+  done
+  jq --exit-status 'has("id") and has("id.pub")' "$archive_dir/ssh-identity.json" >/dev/null \
+    || die "$path has no SSH identity"
   mkdir -p "$archive_dir/files"
   source_project_yaml="$(cat "$archive_dir/project.yaml")"
   source_files="$(cat "$archive_dir/files.rules")"
   validate_project_config "$name in $path" "$source_project_yaml" "$source_files"
   source_definition="$(printf '%s\n' "$source_project_yaml" | yaml_to_json)"
   source_secret="$(cat "$archive_dir/secret.json")"
+  source_ssh_identity="$(cat "$archive_dir/ssh-identity.json")"
   source_size="$(jq --raw-output '.storage' "$archive_dir/manifest.json")"
   cp "$archive_dir/manifests" "$work_dir/manifests"
 

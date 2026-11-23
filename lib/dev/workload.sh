@@ -9,6 +9,10 @@ project_secret() {
   echo "$PROJECT_PREFIX$1-secrets"
 }
 
+project_ssh_identity_secret() {
+  echo "$PROJECT_PREFIX$1-ssh-identity"
+}
+
 project_helper_pod() {
   echo "$PROJECT_PREFIX$1-helper"
 }
@@ -153,6 +157,7 @@ project_pod_spec() {
     --arg push_host "$(registry_push_host)" \
     --arg pull_host "$(registry_pull_host)" \
     --arg claim "$(project_resource "$name")" \
+    --arg ssh_identity_secret "$(project_ssh_identity_secret "$name")" \
     --arg state_claim "$STATE_PVC" \
     --arg env_mount_dir "$ENV_MOUNT_DIR" \
     --arg helper_ready "/tmp/dev-helper-ready" \
@@ -187,6 +192,7 @@ project_pod_spec() {
       + (($definition.env // {}) | to_entries | map({name: .key, value: (.value | expand_home)}))
     | .containers[0].volumeMounts += [{name: "project", mountPath: $root}]
       + ($env_secrets | map({name: "env-\(.index)", mountPath: ($env_mount_dir + "/" + .secret), readOnly: true}))
+    | .volumes |= map(if .name == "ssh-identity" then .secret.secretName = $ssh_identity_secret else . end)
     | .volumes += [{name: "project", persistentVolumeClaim: {claimName: $claim}}]
       + ($env_secrets | map({name: "env-\(.index)", secret: {secretName: .secret, optional: true}}))
     | if $workspace then
@@ -261,6 +267,7 @@ apply_project_deployment() {
   local name="$1"
   local replicas="$2"
   require_image
+  require_project_ssh_identity "$name"
   ensure_state_volume
   ensure_buildkitd_config
   project_deployment "$name" "$replicas" | kube apply --filename - >/dev/null
@@ -322,6 +329,7 @@ run_helper_pod() {
 start_project_helper() {
   local name="$1"
   require_image
+  require_project_ssh_identity "$name"
   local pod
   pod="$(project_helper_pod "$name")"
   run_helper_pod "$pod" "$(project_pod_labels "$name" helper)" "$(project_pod_spec "$name" helper | jq '.spec')"

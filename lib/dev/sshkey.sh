@@ -1,55 +1,93 @@
 # shellcheck shell=bash
-# Outbound SSH identity of the project containers and helper pods
+# SSH keys of the projects
 
-# Exit with an error if the identity exists and --force is not given
-check_ssh_identity_replaceable() {
-  if resource_exists secret "$SSH_IDENTITY_SECRET" && [[ "$opt_force" == false ]]; then
-    die "$SSH_IDENTITY_SECRET already exists: use --force to replace it"
-  fi
+# ---------------------------------------------------------------------------
+# Outbound identity
+# ---------------------------------------------------------------------------
+
+# Print the public key of the SSH identity of a project, or nothing if it has none
+project_ssh_identity_public_key() {
+  secret_data "$(project_ssh_identity_secret "$1")" | jq --raw-output '."id.pub" // empty' | base64 --decode
 }
 
-# Store a private and a public key file in the identity secret
-write_ssh_identity() {
-  local private_key="$1"
-  local public_key="$2"
+require_project_ssh_identity() {
+  local name="$1"
+  resource_exists secret "$(project_ssh_identity_secret "$name")" \
+    || die "project $name has no SSH identity: run \"dev project ssh-identity rotate $name\""
+}
+
+# Store a private and a public key file in the SSH identity secret of a project
+write_project_ssh_identity() {
+  local name="$1"
+  local private_key="$2"
+  local public_key="$3"
   local data
   data="$(jq --null-input \
     --arg private "$(base64_encode <"$private_key")" \
     --arg public "$(base64_encode <"$public_key")" \
     '{id: $private, "id.pub": $public}')"
-  write_secret_data "$SSH_IDENTITY_SECRET" "$data"
+  write_secret_data "$(project_ssh_identity_secret "$name")" "$data" "$PROJECT_LABEL=$name"
 }
 
-log_ssh_identity_hint() {
-  log "Add the public key to the git hosts (e.g. as a GitLab or GitHub SSH key)."
-  log "Running project containers use the key after \"dev project restart <name>\"."
-}
-
-cmd_ssh_key_generate() {
-  check_ssh_identity_replaceable
-  ensure_namespace
+# Generate a new SSH identity for a project in a private temporary directory, and store it
+generate_project_ssh_identity() {
+  local name="$1"
   ensure_work_dir
-  ssh-keygen -q -t ed25519 -N '' -C "dev@$namespace.$(dns_label "$(resolve_context)")" -f "$work_dir/id" </dev/null
-  write_ssh_identity "$work_dir/id" "$work_dir/id.pub"
-  log "Stored a new key in $SSH_IDENTITY_SECRET"
-  cat "$work_dir/id.pub"
-  log_ssh_identity_hint
+  local key_dir
+  key_dir="$(mktemp -d "$work_dir/ssh-identity.XXXXXX")"
+  ssh-keygen -q -t ed25519 -N '' -C "dev@$name" -f "$key_dir/id" </dev/null
+  write_project_ssh_identity "$name" "$key_dir/id" "$key_dir/id.pub"
+  rm -rf "$key_dir"
 }
 
-cmd_ssh_key_set() {
-  local path="$1"
+# Print the new public key of a project identity, and the hints to update the git hosts
+# Usage: log_new_ssh_identity <name> [<old-public-key>]
+log_new_ssh_identity() {
+  local name="$1"
+  local old_key="${2:-}"
+  if [[ -n "$old_key" ]]; then
+    log "Remove the old public key of $name from remote git hosts:"
+    log "  $old_key"
+  fi
+  log "Add the public key of $name to remote git hosts:"
+  project_ssh_identity_public_key "$name"
+}
+
+cmd_project_ssh_identity_rotate() {
+  local name="$1"
+  require_project "$name"
+  local old_key
+  old_key="$(project_ssh_identity_public_key "$name")"
+  generate_project_ssh_identity "$name"
+  log "Stored a new SSH identity for project $name"
+  log_new_ssh_identity "$name" "$old_key"
+  log "Running project containers use the new key after \"dev project restart $name\"."
+}
+
+cmd_project_ssh_identity_set() {
+  local name="$1"
+  local path="$2"
+  require_project "$name"
   [[ -f "$path" ]] || die "file not found: $path"
-  check_ssh_identity_replaceable
-  ensure_namespace
   ensure_work_dir
-  ssh-keygen -y -P '' -f "$path" >"$work_dir/id.pub" 2>/dev/null \
+  local key_dir
+  key_dir="$(mktemp -d "$work_dir/ssh-identity.XXXXXX")"
+  ssh-keygen -y -P '' -f "$path" >"$key_dir/id.pub" 2>/dev/null \
     || die "$path is not a private key without a passphrase"
-  write_ssh_identity "$path" "$work_dir/id.pub"
-  log "Stored $path in $SSH_IDENTITY_SECRET"
-  log_ssh_identity_hint
+  local old_key
+  old_key="$(project_ssh_identity_public_key "$name")"
+  write_project_ssh_identity "$name" "$path" "$key_dir/id.pub"
+  rm -rf "$key_dir"
+  log "Stored $path as the SSH identity of project $name"
+  log_new_ssh_identity "$name" "$old_key"
+  log "Running project containers use the new key after \"dev project restart $name\"."
 }
 
-cmd_ssh_key_show() {
-  resource_exists secret "$SSH_IDENTITY_SECRET" || die "$SSH_IDENTITY_SECRET does not exist: run \"dev ssh-key generate\""
-  secret_data "$SSH_IDENTITY_SECRET" | jq --raw-output '."id.pub" // empty' | base64 --decode
+cmd_project_ssh_identity_show() {
+  local name="$1"
+  require_project "$name"
+  local key
+  key="$(project_ssh_identity_public_key "$name")"
+  [[ -n "$key" ]] || die "project $name has no SSH identity: run \"dev project ssh-identity rotate $name\""
+  printf '%s\n' "$key"
 }

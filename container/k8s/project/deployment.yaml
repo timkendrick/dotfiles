@@ -107,8 +107,7 @@ spec:
             optional: true
         - name: ssh-identity
           secret:
-            secretName: dev-ssh-identity
-            optional: true
+            secretName: ssh-identity
         - name: dev-plugins
           secret:
             secretName: dev-plugins

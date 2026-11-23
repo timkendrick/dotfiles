@@ -298,11 +298,12 @@ source_project_yaml=""
 source_files=""
 source_definition=""
 source_secret=""
+source_ssh_identity=""
 source_size=""
 source_endpoint=""
 
 # Check a stopped project replica on the current side as the source of a handoff or a backup, and
-# record its config, its secret, its volume size and its workspace state in $work_dir/manifests
+# record its config, its secrets and its volume size
 read_project_source() {
   local name="$1"
   local label="$2"
@@ -312,6 +313,8 @@ read_project_source() {
   validate_project_config "$name on $label" "$source_project_yaml" "$source_files"
   source_definition="$(project_definition "$name")"
   source_secret="$(secret_data "$(project_secret "$name")")"
+  require_project_ssh_identity "$name"
+  source_ssh_identity="$(secret_data "$(project_ssh_identity_secret "$name")")"
   source_size="$(project_volume_size "$name")"
   [[ -n "$source_size" ]] || die "project $name has no volume on $label"
   open_stopped_project_endpoint "$name" source_endpoint
@@ -355,9 +358,10 @@ write_project_target() {
   local files_endpoint="$2"
   local trigger="$3"
   ensure_namespace
-  log "Writing the config and the secret of $name to $(current_side)"
+  log "Writing the config and the secrets of $name to $(current_side)"
   write_project_config "$name" "$source_project_yaml" "$source_files"
   write_project_secret "$name" "$source_secret"
+  write_secret_data "$(project_ssh_identity_secret "$name")" "$source_ssh_identity" "$PROJECT_LABEL=$name"
   if [[ -z "$(project_volume_size "$name")" ]]; then
     log "Creating the volume of $name with $source_size"
     create_project_volume "$name" "$source_size"

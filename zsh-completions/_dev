@@ -41,7 +41,6 @@ _dev_command_options() {
     "registry logs") print -- --follow ;;
     reset|destroy) print -- --yes ;;
     "env "*) print -- --secret --project --replace ;;
-    "ssh-key generate"|"ssh-key set") print -- --force ;;
     "backup create") print -- --overwrite ;;
     "backup restore") print -- --force --yes --node ;;
     "project create") print -- --storage --template ;;
@@ -98,7 +97,6 @@ _dev() {
         'destroy:delete everything'
         'env:manage the env var secrets'
         'plugins:manage the install plugins'
-        'ssh-key:manage the outbound SSH key'
         'backup:back up the state volume and the namespace secrets'
         'project:manage projects'
         'state:sync the shared state'
@@ -111,9 +109,8 @@ _dev() {
         registry) commands=(prune logs) ;;
         env) commands=(list get set unset import edit mount unmount) ;;
         plugins) commands=(sync list reset) ;;
-        ssh-key) commands=(generate set show) ;;
         backup) commands=(create restore) ;;
-        project) commands=(create list show edit delete start stop restart shell port-forward logs proxy hook checkout status diff merge handoff backup) ;;
+        project) commands=(create list show edit delete start stop restart shell port-forward logs proxy hook ssh-identity checkout status diff merge handoff backup) ;;
         state) commands=(status diff merge handoff) ;;
       esac
       if (( ${#commands} )); then
@@ -125,15 +122,16 @@ _dev() {
       case "$positionals[1] $positionals[2]" in
         "project checkout") _values subcommand add adopt remove list; return ;;
         "project backup") _values subcommand create restore; return ;;
+        "project ssh-identity") _values subcommand rotate set show; return ;;
         "project hook") _values hook sync; return ;;
         "project "(show|edit|delete|start|stop|restart|shell|port-forward|logs|proxy|status|diff|merge|handoff)) _dev_projects; return ;;
         "state status") _dev_projects; return ;;
-        "plugins sync"|"env import"|"backup restore"|"ssh-key set") _files; return ;;
+        "plugins sync"|"env import"|"backup restore") _files; return ;;
       esac
       ;;
     3)
       case "$positionals[1] $positionals[2] $positionals[3]" in
-        "project checkout "*|"project backup "*) _dev_projects; return ;;
+        "project checkout "*|"project backup "*|"project ssh-identity "*) _dev_projects; return ;;
         "project hook sync") _dev_projects; return ;;
       esac
       ;;
@@ -142,14 +140,14 @@ _dev() {
   local key="${(j: :)positionals[1,3]}"
   case "$positionals[1]" in
     build|status|reset|destroy) key="$positionals[1]" ;;
-    project) [[ "$positionals[2]" == (checkout|backup) ]] || key="${(j: :)positionals[1,2]}" ;;
+    project) [[ "$positionals[2]" == (checkout|backup|ssh-identity) ]] || key="${(j: :)positionals[1,2]}" ;;
     *) key="${(j: :)positionals[1,2]}" ;;
   esac
   local -a options
   options=(${=$(_dev_command_options "$key")} --kubeconfig --context --namespace --help)
   if [[ "$PREFIX" == -* ]]; then
     _describe 'option' options
-  elif [[ "$key" == "project backup restore" || "$key" == "project backup create" ]]; then
+  elif [[ "$key" == "project backup restore" || "$key" == "project backup create" || "$key" == "project ssh-identity set" ]]; then
     _files
   fi
 }

@@ -235,6 +235,8 @@ cmd_project_create() {
   log "Creating project $name with a $opt_storage volume"
   create_project_volume "$name" "$opt_storage"
   write_project_config "$name" "$project_yaml" "$files"
+  generate_project_ssh_identity "$name"
+  log_new_ssh_identity "$name"
   log "Run \"dev project start $name\" to start the project container"
 }
 
@@ -350,11 +352,13 @@ cmd_project_delete() {
   if [[ "$opt_keep_volume" == false ]]; then
     confirm_deletion "This will permanently delete project $name and its volume in namespace $namespace"
   fi
+  local identity_key
+  identity_key="$(project_ssh_identity_public_key "$name")"
   log "Deleting project $name"
   kube delete deployment "$(project_resource "$name")" --ignore-not-found --wait >&2
   kube delete pod "$(project_helper_pod "$name")" --ignore-not-found --wait=false >&2
   kube delete service "$(project_ssh_service "$name")" --ignore-not-found >&2
-  kube delete secret "$(project_secret "$name")" --ignore-not-found >&2
+  kube delete secret "$(project_secret "$name")" "$(project_ssh_identity_secret "$name")" --ignore-not-found >&2
   kube delete configmap "$(project_resource "$name")" --ignore-not-found >&2
   if [[ "$opt_keep_volume" == false ]]; then
     kube delete persistentvolumeclaim "$(project_resource "$name")" --ignore-not-found --wait >&2
@@ -366,6 +370,10 @@ cmd_project_delete() {
     save_settings
   fi
   unregister_ssh_host "$name"
+  if [[ -n "$identity_key" ]]; then
+    log "Remove the SSH identity of $name from remote git hosts:"
+    log "  $identity_key"
+  fi
 }
 
 cmd_project_start() {

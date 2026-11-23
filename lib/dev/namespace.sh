@@ -10,11 +10,6 @@ cmd_status() {
   local plugins
   plugins="$(plugin_file_names | xargs)"
   echo "Plugins:        ${plugins:-(none)}"
-  if resource_exists secret "$SSH_IDENTITY_SECRET"; then
-    echo "SSH identity:   $SSH_IDENTITY_SECRET"
-  else
-    echo "SSH identity:   (none)"
-  fi
   local state_size
   state_size="$(kube get persistentvolumeclaim "$STATE_PVC" --output 'jsonpath={.spec.resources.requests.storage}' 2>/dev/null || true)"
   echo "State volume:   ${state_size:-(none)}"
@@ -61,7 +56,7 @@ remove_user_data() {
 remove_infrastructure() {
   log "Deleting the registry, the SSH keys and the settings"
   kube delete deployment/registry service/registry --ignore-not-found --wait >&2
-  kube delete secret "$SSH_AUTHORIZED_KEYS_SECRET" "$SSH_IDENTITY_SECRET" --ignore-not-found >&2
+  kube delete secret "$SSH_AUTHORIZED_KEYS_SECRET" --ignore-not-found >&2
   kube delete configmap --selector "$PART_OF_LABEL" >&2
 }
 

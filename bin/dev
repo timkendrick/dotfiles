@@ -35,7 +35,7 @@ Namespace commands:
   reset [--yes]              Delete all projects, the state volume, and the env and plugin secrets.
                              Mounted secrets are deleted only if dev created them.
   destroy [--yes]            Delete everything that reset deletes, plus the registry, the settings,
-                             the SSH keys and the SSH host entries
+                             the SSH login keys and the SSH host entries
   env <subcommand> [--project <name>]
                              Manage the secrets that provide env vars to the project containers
       list                     List the mounted secrets and their keys (values are not shown)
@@ -54,10 +54,6 @@ Namespace commands:
       sync <file>...           Replace all plugin files in the $PLUGINS_SECRET secret with <file>...
       list                     List the plugin files
       reset                    Remove all plugin files
-  ssh-key <subcommand>       Manage the SSH key that the containers use to connect to other hosts
-      generate [--force]       Create a new key and print its public key
-      set <file> [--force]     Store an existing private key
-      show                     Print the public key
   backup create [<file>]     Write the state volume and the namespace secrets to <file>
                              (default: ./dev-backup-<namespace>-<context>-<UTC time>.tar.gz)
       --overwrite              Replace <file> if it exists
@@ -70,6 +66,7 @@ Project commands:
                              Create a project with a volume of <size> (e.g. 50Gi). The template is a
                              YAML file with the keys "project" and "files". \${PROJECT_NAME} and
                              \${PROJECT_DIR} in the template are replaced.
+                             Generate the SSH identity of the project and print its public key.
   project list               List the projects
   project show <name>        Print the project config
   project edit <name> [--files]
@@ -91,6 +88,12 @@ Project commands:
   project logs <name> [--container <name>] [--follow]
                              Print the logs of a container: dev (default), buildkitd or prepare-volumes
   project proxy <name>       Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
+  project ssh-identity <subcommand> <project>
+                             Manage the SSH key that the project containers use to connect to other
+                             hosts (e.g. git remotes)
+      rotate <project>         Replace the key with a new key and print its public key
+      set <project> <file>     Replace the key with an existing private key without a passphrase
+      show <project>           Print the public key
   project hook <hook> <project> [<workspace>...]
                              Run a hook (sync) in all workspaces, or in the listed workspaces
   project checkout add <project> <path> --vcs <vcs> --url <url> [--overwrite]
@@ -224,7 +227,6 @@ command_options() {
     "registry logs") echo "--follow" ;;
     reset|destroy) echo "--yes" ;;
     "env "*) echo "--secret --project --replace" ;;
-    "ssh-key generate"|"ssh-key set") echo "--force" ;;
     "backup create") echo "--overwrite" ;;
     "backup restore") echo "--force --yes --node" ;;
     "project create") echo "--storage --template" ;;
@@ -251,10 +253,10 @@ command_options() {
 command_word_count() {
   case "${positionals[0]}" in
     build|status|reset|destroy) echo 1 ;;
-    registry|env|plugins|ssh-key|backup|state) echo 2 ;;
+    registry|env|plugins|backup|state) echo 2 ;;
     project)
       case "${positionals[1]:-}" in
-        backup|checkout) echo 3 ;;
+        backup|checkout|ssh-identity) echo 3 ;;
         *) echo 2 ;;
       esac
       ;;
@@ -375,9 +377,6 @@ case "$command_key" in
   destroy) expect_args 0 0; cmd_destroy ;;
   "env "*) cmd_env "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
   "plugins "*) cmd_plugins "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
-  "ssh-key generate") expect_args 0 0; cmd_ssh_key_generate ;;
-  "ssh-key set") expect_args 1 1; cmd_ssh_key_set "${args[0]}" ;;
-  "ssh-key show") expect_args 0 0; cmd_ssh_key_show ;;
   "backup create") expect_args 0 1; cmd_backup_create ${args[@]+"${args[@]}"} ;;
   "backup restore") expect_args 1 1; cmd_backup_restore "${args[0]}" ;;
   "project create") expect_args 1 1; cmd_project_create "${args[0]}" ;;
@@ -393,6 +392,9 @@ case "$command_key" in
   "project logs") expect_args 1 1; cmd_project_logs "${args[0]}" ;;
   "project proxy") expect_args 1 1; cmd_project_proxy "${args[0]}" ;;
   "project hook") expect_args 2; cmd_project_hook "${args[@]}" ;;
+  "project ssh-identity rotate") expect_args 1 1; cmd_project_ssh_identity_rotate "${args[0]}" ;;
+  "project ssh-identity set") expect_args 2 2; cmd_project_ssh_identity_set "${args[@]}" ;;
+  "project ssh-identity show") expect_args 1 1; cmd_project_ssh_identity_show "${args[0]}" ;;
   "project checkout add") expect_args 2 2; cmd_checkout_add "${args[@]}" ;;
   "project checkout adopt") expect_args 2 2; cmd_checkout_adopt "${args[@]}" ;;
   "project checkout remove") expect_args 2 2; cmd_checkout_remove "${args[@]}" ;;
