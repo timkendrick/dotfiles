@@ -58,7 +58,7 @@ The home directory of a project container is part of the container filesystem: t
 | Persisted subdirectories of `~/.local/state` | State volume of the namespace |
 | `~/.cache` | Ephemeral volume. The cluster deletes it with the pod |
 
-Keep all work in the project root.
+Keep all work in the project root. `dev project status` lists the files of a running project container that a restart loses. See [Project commands for sync](#project-commands-for-sync).
 
 ### Shared state
 
@@ -464,22 +464,11 @@ The plan lists each differing file with its strategy and action, the unmatched f
 dev state diff --left colima-k8s --right fortress-dev
 dev state merge --left colima-k8s --right fortress-dev
 dev state handoff --from colima-k8s --to fortress-dev [--dry-run]
-dev state status [<project>]
 ```
 
 The candidate files are the files in the persisted subdirectories of the state volume. The state config of the local dotfiles decides the persisted set and the rules.
 
 State commands run in a helper pod that mounts the state volume. They do not require stopped project containers, because every project container of a namespace mounts the state volume. So a state merge can copy a file while a tool writes it.
-
-`dev state status` lists the files of a running project container that a restart loses: files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories. It lists only files that changed after the container setup. Use the list to find tools to persist. Without a project name, it uses the only running project container.
-
-Example output of `dev state status`:
-
-```
-Files that a restart of grfn loses (relative to /Users/tkendrick):
-  .local/state/nvim/                                 12 files
-  .config/gh/hosts.yml
-```
 
 ### Project sync principles
 
@@ -538,6 +527,26 @@ dev project handoff grfn --from colima-k8s --to fortress-dev [--dry-run] [--allo
 ```
 
 `status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the workspaces outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
+
+If the project container runs, `status` also lists the files in the home directory that a stop or restart loses:
+
+- files outside the volumes
+- files in `~/.local/state` outside the persisted subdirectories
+
+It lists only files that changed after the container setup. Use the list to find tools to persist. These files do not affect the exit status.
+
+Example output of `status` for a running project container:
+
+```
+container: running (a handoff requires a stopped container)
+files that a stop or restart loses (relative to /Users/tkendrick)
+  .local/state/nvim/                           12 files
+  .config/gh/hosts.yml
+checkouts
+untracked files that match no rule (not synced)
+  tmp/out.csv                                  untracked
+A handoff from colima-k8s/tkendrick is possible
+```
 
 `merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed workspaces. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
 
