@@ -234,7 +234,7 @@ cmd_run_hooks() {
   load_env_dirs
   export DEV_HOOK_TRIGGER="$trigger"
   while [[ $# -gt 0 ]]; do
-    log "Running the sync hook in $2: $1"
+    log "Running the sync hook in $1: $2"
     (cd "$root/$1" && bash -c "$2") >&2 || die "the sync hook failed in $1"
     shift 2
   done

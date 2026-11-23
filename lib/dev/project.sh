@@ -288,9 +288,9 @@ cmd_project_show() {
   local data
   data="$(project_config_data "$name")"
   echo "# project.yaml"
-  jq --raw-output '."project.yaml"' <<<"$data"
+  jq --join-output '."project.yaml"' <<<"$data"
   echo "# files"
-  jq --raw-output '.files' <<<"$data"
+  jq --join-output '.files' <<<"$data"
 }
 
 # Open text in the editor until it passes validation, and print the result
