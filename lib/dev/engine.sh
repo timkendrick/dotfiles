@@ -13,6 +13,9 @@
 engine_dir=""
 # Set to true when the plan has a refusal
 engine_refused=false
+# Set to true to scan the left endpoint of a project without checkouts: all its files are candidates.
+# A project backup holds only untracked files, so its restore uses this.
+engine_left_plain=false
 
 engine_init() {
   ensure_work_dir
@@ -545,7 +548,9 @@ engine_run() {
   else
     local files_rules="$1"
     shift
-    endpoint_exec "$left_endpoint" scan-project "$(endpoint_root "$left_endpoint")" "$@" >"$engine_dir/left.scan" \
+    local left_args=("$@")
+    [[ "$engine_left_plain" == false ]] || left_args=()
+    endpoint_exec "$left_endpoint" scan-project "$(endpoint_root "$left_endpoint")" ${left_args[@]+"${left_args[@]}"} >"$engine_dir/left.scan" \
       || die "cannot scan $(endpoint_label "$left_endpoint")"
     endpoint_exec "$right_endpoint" scan-project "$(endpoint_root "$right_endpoint")" "$@" >"$engine_dir/right.scan" \
       || die "cannot scan $(endpoint_label "$right_endpoint")"

@@ -312,6 +312,41 @@ A helper pod runs sync work for a stopped project. It has the image, the project
 
 `status`, `diff` and the checkout commands run in the project container if it runs, and in a helper pod otherwise.
 
+## Backup and restore
+
+Backups archive, while handoffs synchronize. There are two kinds of backup.
+
+A namespace backup holds the data that all projects share:
+
+- the state volume
+- the `dev-env`, `dev-plugins` and `dev-ssh-identity` Secrets
+- the Secrets that `dev env mount` added, and the list of mounted Secrets
+
+```bash
+dev backup create                          # write ./dev-backup-<namespace>-<context>-<time>.tar.gz
+dev backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
+```
+
+`dev backup restore` replaces the state volume and these Secrets. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
+
+A project backup holds a snapshot of one stopped project replica:
+
+- the project config and the project Secret
+- the size of the project volume
+- the workspace state of each checkout
+- the untracked files that the file rules match, except `exclude` rules
+
+```bash
+dev project backup create grfn [<file>]
+dev project backup restore grfn <file>
+```
+
+A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`). A project backup can be restored under another project name.
+
+`create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
+
+The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml`, `files.rules`, `secret.json`, `manifests` and a `files/` directory.
+
 ### Risks
 
 - State handoff and state merge run while project containers run. They can copy a state file while a tool writes it.

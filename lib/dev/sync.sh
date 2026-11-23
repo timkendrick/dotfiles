@@ -292,69 +292,70 @@ merge_changed_files() {
   done <"$source"
 }
 
-cmd_project_handoff() {
-  local name="$1"
-  validate_project_name "$name"
-  require_sides --from "$opt_from" --to "$opt_to"
-  init_refusals
-  ensure_work_dir
+# Snapshot of a project replica, set by read_project_source
+source_project_yaml=""
+source_files=""
+source_definition=""
+source_secret=""
+source_size=""
+source_endpoint=""
 
-  # Source preflight
-  select_side "$opt_from"
+# Check a stopped project replica on the current side as the source of a handoff or a backup, and
+# record its config, its secret, its volume size and its workspace state in $work_dir/manifests
+read_project_source() {
+  local name="$1"
+  local label="$2"
   require_project "$name"
-  local source_data definition files source_secret source_size source
-  source_data="$(project_config_data "$name")"
-  definition="$(project_definition "$name")"
-  files="$(project_config_key "$name" files)"
-  validate_project_config "$name on $opt_from" "$(jq --raw-output '."project.yaml"' <<<"$source_data")" "$files"
+  source_project_yaml="$(project_config_key "$name" project.yaml)"
+  source_files="$(project_config_key "$name" files)"
+  validate_project_config "$name on $label" "$source_project_yaml" "$source_files"
+  source_definition="$(project_definition "$name")"
   source_secret="$(secret_data "$(project_secret "$name")")"
   source_size="$(project_volume_size "$name")"
-  [[ -n "$source_size" ]] || die "project $name has no volume on $opt_from"
-  open_stopped_project_endpoint "$name" source
+  [[ -n "$source_size" ]] || die "project $name has no volume on $label"
+  open_stopped_project_endpoint "$name" source_endpoint
   echo "source checkouts"
-  report_checks "$source" "$definition" "source" source
-  report_external_workspaces "$source" "$definition" "source" source
+  report_checks "$source_endpoint" "$source_definition" source source
+  report_external_workspaces "$source_endpoint" "$source_definition" source source
+}
 
-  # Target preflight
-  select_side "$opt_to"
-  local target=""
-  if project_exists "$name"; then
-    local target_definition removed
-    target_definition="$(project_definition "$name")"
-    removed="$(comm -13 <(checkout_paths "$definition" | sort) <(checkout_paths "$target_definition" | sort))"
-    local path
-    for path in $removed; do
-      add_refusal checkout-removal "target: the source config has no checkout $path: its files become untracked files"
-    done
-    if [[ -n "$(project_volume_size "$name")" ]]; then
-      open_stopped_project_endpoint "$name" target
-      echo "target checkouts"
-      report_checks "$target" "$target_definition" "target" target
-      report_external_workspaces "$target" "$target_definition" "target" target
-    fi
-  fi
-  check_refusals handoff
-
+record_source_manifests() {
   log "Recording the workspace state of the source"
-  call_with_lines endpoint_exec "$source" manifests "$(endpoint_root "$source")" -- checkout_url_args "$definition" \
-    >"$work_dir/manifests" || die "cannot record the workspace state of the source"
+  call_with_lines endpoint_exec "$source_endpoint" manifests "$(endpoint_root "$source_endpoint")" \
+    -- checkout_url_args "$source_definition" >"$work_dir/manifests" || die "cannot record the workspace state of the source"
+}
 
-  if [[ "$opt_dry_run" == true ]]; then
-    local planning_target="$target"
-    if [[ -z "$planning_target" ]]; then
-      mkdir -p "$work_dir/empty-target"
-      planning_target="$(local_endpoint "$work_dir/empty-target")"
-    fi
-    echo "plan (the checkouts are restored first, so the file plan can change)"
-    call_with_lines engine_run handoff "$source" "$planning_target" project "$files" -- checkout_vcs_args "$definition"
-    engine_print_plan handoff
-    return 0
-  fi
+# Endpoint of the target replica, set by check_project_target if the target has a volume
+target_endpoint=""
 
-  # Target changes
+# Check the project replica on the current side as the target of a handoff or a restore
+check_project_target() {
+  local name="$1"
+  target_endpoint=""
+  project_exists "$name" || return 0
+  local target_definition removed path
+  target_definition="$(project_definition "$name")"
+  removed="$(comm -13 <(checkout_paths "$source_definition" | sort) <(checkout_paths "$target_definition" | sort))"
+  for path in $removed; do
+    add_refusal checkout-removal "target: the source config has no checkout $path: its files become untracked files"
+  done
+  [[ -n "$(project_volume_size "$name")" ]] || return 0
+  open_stopped_project_endpoint "$name" target_endpoint
+  echo "target checkouts"
+  report_checks "$target_endpoint" "$target_definition" target target
+  report_external_workspaces "$target_endpoint" "$target_definition" target target
+}
+
+# Make the project replica on the current side a copy of the source snapshot
+# Usage: write_project_target <name> <source-files-endpoint> <trigger>
+# The source files endpoint holds the untracked files of the source.
+write_project_target() {
+  local name="$1"
+  local files_endpoint="$2"
+  local trigger="$3"
   ensure_namespace
-  log "Writing the config and the secret of $name to $opt_to"
-  write_project_config "$name" "$(jq --raw-output '."project.yaml"' <<<"$source_data")" "$files"
+  log "Writing the config and the secret of $name to $(current_side)"
+  write_project_config "$name" "$source_project_yaml" "$source_files"
   write_project_secret "$name" "$source_secret"
   if [[ -z "$(project_volume_size "$name")" ]]; then
     log "Creating the volume of $name with $source_size"
@@ -362,17 +363,48 @@ cmd_project_handoff() {
   fi
   regenerate_project_deployment "$name"
   # Start the helper pod again, so that it uses the new config
-  open_stopped_project_endpoint "$name" target
+  open_stopped_project_endpoint "$name" target_endpoint
 
-  log "Restoring the checkouts on $opt_to"
-  restore_checkouts "$target" "$definition" "$work_dir/manifests" "$work_dir/changed-target"
+  log "Restoring the checkouts on $(current_side)"
+  restore_checkouts "$target_endpoint" "$source_definition" "$work_dir/manifests" "$work_dir/changed-target"
 
-  call_with_lines engine_run handoff "$source" "$target" project "$files" -- checkout_vcs_args "$definition"
+  call_with_lines engine_run handoff "$files_endpoint" "$target_endpoint" project "$source_files" \
+    -- checkout_vcs_args "$source_definition"
   engine_print_plan handoff
-  engine_apply "$source" "$target"
+  engine_apply_side right "$target_endpoint"
   merge_changed_files "$work_dir/changed-target" "$engine_dir/changed-right"
-  run_sync_hooks "$target" "$name" "$definition" handoff "$work_dir/changed-target" \
-    || die "the handoff completed, but a sync hook failed"
+  run_sync_hooks "$target_endpoint" "$name" "$source_definition" "$trigger" "$work_dir/changed-target" \
+    || die "the $trigger completed, but a sync hook failed"
+}
+
+cmd_project_handoff() {
+  local name="$1"
+  validate_project_name "$name"
+  require_sides --from "$opt_from" --to "$opt_to"
+  init_refusals
+  ensure_work_dir
+
+  select_side "$opt_from"
+  read_project_source "$name" "$opt_from"
+  select_side "$opt_to"
+  check_project_target "$name"
+  check_refusals handoff
+  record_source_manifests
+
+  if [[ "$opt_dry_run" == true ]]; then
+    local planning_target="$target_endpoint"
+    if [[ -z "$planning_target" ]]; then
+      mkdir -p "$work_dir/empty-target"
+      planning_target="$(local_endpoint "$work_dir/empty-target")"
+    fi
+    echo "plan (the checkouts are restored first, so the file plan can change)"
+    call_with_lines engine_run handoff "$source_endpoint" "$planning_target" project "$source_files" \
+      -- checkout_vcs_args "$source_definition"
+    engine_print_plan handoff
+    return 0
+  fi
+
+  write_project_target "$name" "$source_endpoint" handoff
   log "Handed off project $name from $opt_from to $opt_to. Start it with:"
   log "  dev project start $name --context ${opt_to%%/*}$([[ "$opt_to" != */* ]] || echo " --namespace ${opt_to#*/}")"
 }
