@@ -270,13 +270,14 @@ restore_checkouts() {
   call_with_lines endpoint_exec --stdin "$endpoint" restore "$(endpoint_root "$endpoint")" -- checkout_url_args "$definition" \
     <"$manifests" >"$restored" || die "cannot restore the checkouts on $(endpoint_label "$endpoint")"
   : >"$changed"
+  endpoint_workspaces "$endpoint" "$definition" >"$work_dir/restored-workspaces"
   local restored_workspace checkout workspace location
   while IFS= read -r -d "$RS" restored_workspace; do
     while IFS="$US" read -r -d "$RS" checkout workspace location; do
-      if [[ "$workspace" == "$restored_workspace" ]]; then
+      if [[ "$workspace" == "$restored_workspace" ]] && ! tr "$RS" '\n' <"$changed" | grep -qxF "$checkout$US$workspace"; then
         printf '%s%s%s%s' "$checkout" "$US" "$workspace" "$RS" >>"$changed"
       fi
-    done < <(endpoint_workspaces "$endpoint" "$definition")
+    done <"$work_dir/restored-workspaces"
   done <"$restored"
 }
 
