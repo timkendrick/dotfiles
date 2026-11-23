@@ -149,8 +149,12 @@ source "$LIB_PATH/registry.sh"
 source "$LIB_PATH/build.sh"
 # shellcheck source=lib/dev/workload.sh
 source "$LIB_PATH/workload.sh"
+# shellcheck source=lib/dev/endpoint.sh
+source "$LIB_PATH/endpoint.sh"
 # shellcheck source=lib/dev/project.sh
 source "$LIB_PATH/project.sh"
+# shellcheck source=lib/dev/checkout.sh
+source "$LIB_PATH/checkout.sh"
 # shellcheck source=lib/dev/namespace.sh
 source "$LIB_PATH/namespace.sh"
 # shellcheck source=lib/dev/env.sh

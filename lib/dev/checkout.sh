@@ -1,0 +1,238 @@
+# shellcheck shell=bash
+# Project checkouts and sync hooks
+
+# Print the arguments "<path> <vcs>" of each checkout of a project definition, one per line
+checkout_vcs_args() {
+  jq --raw-output '.checkouts // [] | .[] | .path, .vcs' <<<"$1"
+}
+
+# Print the arguments "<path> <vcs> <url>" of each checkout of a project definition, one per line
+checkout_url_args() {
+  jq --raw-output '.checkouts // [] | .[] | .path, .vcs, .url' <<<"$1"
+}
+
+# Print the sync hook of a checkout of a project definition
+checkout_hook() {
+  jq --raw-output --arg path "$2" '.checkouts // [] | .[] | select(.path == $path) | .hooks.sync // empty' <<<"$1"
+}
+
+project_hook() {
+  jq --raw-output '.hooks.sync // empty' <<<"$1"
+}
+
+# Run a function with the lines of a command output as arguments
+# Usage: call_with_lines <function> <fixed-argument>... -- <command>...
+call_with_lines() {
+  local function="$1"
+  shift
+  local fixed=()
+  while [[ "$1" != -- ]]; do
+    fixed+=("$1")
+    shift
+  done
+  shift
+  local lines=() line
+  while IFS= read -r line; do
+    lines+=("$line")
+  done < <("$@")
+  "$function" ${fixed[@]+"${fixed[@]}"} ${lines[@]+"${lines[@]}"}
+}
+
+# Print the workspace records "<checkout> US <workspace> US inside|outside RS" of a project
+endpoint_workspaces() {
+  local endpoint="$1"
+  local definition="$2"
+  call_with_lines endpoint_exec "$endpoint" workspaces "$(endpoint_root "$endpoint")" -- checkout_vcs_args "$definition"
+}
+
+# Run the sync hooks of the changed workspaces of a project
+# Usage: run_sync_hooks <endpoint> <project> <definition> <trigger> <workspaces-file>
+# The workspaces file holds "<checkout> US <workspace> RS" records. The project hook runs if the
+# file is not empty.
+run_sync_hooks() {
+  local endpoint="$1"
+  local name="$2"
+  local definition="$3"
+  local trigger="$4"
+  local workspaces_file="$5"
+  [[ -s "$workspaces_file" ]] || return 0
+  local args=() workspaces=() checkout workspace hook
+  while IFS="$US" read -r -d "$RS" checkout workspace; do
+    [[ -n "$workspace" ]] || continue
+    workspaces+=("$workspace")
+    hook="$(checkout_hook "$definition" "$checkout")"
+    [[ -z "$hook" ]] || args+=("$workspace" "$hook")
+  done <"$workspaces_file"
+  if ! endpoint_exec "$endpoint" run-hooks "$(endpoint_root "$endpoint")" "$trigger" "$(project_hook "$definition")" \
+    ${args[@]+"${args[@]}"}; then
+    log "Error: a sync hook failed on $(endpoint_label "$endpoint"). Run it again with:"
+    log "  dev project hook sync $name ${workspaces[*]}"
+    return 1
+  fi
+}
+
+# Print the project.yaml of a project with a changed checkout list
+# Usage: edit_checkouts <project-yaml> <yq-expression>, with P, V and U in the environment
+edit_checkouts() {
+  yq "$2" <<<"$1"
+}
+
+require_no_checkout() {
+  local definition="$1"
+  local path="$2"
+  [[ -z "$(jq --arg path "$path" '.checkouts // [] | .[] | select(.path == $path)' <<<"$definition")" ]] \
+    || die "the project already has a checkout at $path"
+}
+
+require_checkout() {
+  local definition="$1"
+  local path="$2"
+  [[ -n "$(jq --arg path "$path" '.checkouts // [] | .[] | select(.path == $path)' <<<"$definition")" ]] \
+    || die "the project has no checkout at $path"
+}
+
+# Validate a changed project.yaml and store it
+store_project_yaml() {
+  local name="$1"
+  local project_yaml="$2"
+  local errors
+  errors="$(project_yaml_errors "$project_yaml")"
+  [[ -z "$errors" ]] || die "invalid checkout: $(printf '%s' "$errors" | tr '\n' ' ')"
+  write_project_config "$name" "$project_yaml" "$(project_config_key "$name" files)"
+}
+
+cmd_checkout_add() {
+  local name="$1"
+  local path="$2"
+  require_project "$name"
+  [[ -n "$opt_vcs" && -n "$opt_url" ]] || die "checkout add requires --vcs and --url"
+  local definition project_yaml
+  definition="$(project_definition "$name")"
+  require_no_checkout "$definition" "$path"
+  project_yaml="$(P="$path" V="$opt_vcs" U="$opt_url" edit_checkouts "$(project_config_key "$name" project.yaml)" \
+    '.checkouts = ((.checkouts // []) + [{"path": strenv(P), "vcs": strenv(V), "url": strenv(U)}])')"
+  local errors
+  errors="$(project_yaml_errors "$project_yaml")"
+  [[ -z "$errors" ]] || die "invalid checkout: $(printf '%s' "$errors" | tr '\n' ' ')"
+
+  local endpoint root state
+  open_project_endpoint "$name" endpoint
+  root="$(endpoint_root "$endpoint")"
+  state="$(endpoint_exec "$endpoint" path-state "$root" "$path")"
+  if [[ "$state" == nonempty ]]; then
+    [[ "$opt_overwrite" == true ]] || die "$path exists and is not empty: use --overwrite to replace it"
+    log "Deleting $path"
+    endpoint_exec "$endpoint" remove "$root" "$path"
+  fi
+  log "Cloning $opt_url into $path"
+  endpoint_exec "$endpoint" adapter "$opt_vcs" clone "$opt_url" "$root/$path"
+  store_project_yaml "$name" "$project_yaml"
+  log "Added checkout $path to $name"
+
+  ensure_work_dir
+  printf '%s%s%s%s' "$path" "$US" "$path" "$RS" >"$work_dir/changed"
+  definition="$(project_definition "$name")"
+  if [[ -n "$(checkout_hook "$definition" "$path")" ]]; then
+    jq '.hooks = {}' <<<"$definition" >"$work_dir/definition"
+    run_sync_hooks "$endpoint" "$name" "$(cat "$work_dir/definition")" add "$work_dir/changed"
+  fi
+}
+
+cmd_checkout_adopt() {
+  local name="$1"
+  local path="$2"
+  require_project "$name"
+  local definition
+  definition="$(project_definition "$name")"
+  require_no_checkout "$definition" "$path"
+  local endpoint root
+  open_project_endpoint "$name" endpoint
+  root="$(endpoint_root "$endpoint")"
+  [[ "$(endpoint_exec "$endpoint" path-state "$root" "$path")" == nonempty ]] || die "$path does not exist or is empty"
+
+  local detected vcs="$opt_vcs"
+  detected="$(endpoint_exec "$endpoint" detect "$root" "$path")"
+  if [[ -n "$vcs" ]]; then
+    printf '%s\n' "$detected" | grep -qxF "$vcs" || die "$path is not a $vcs repository"
+  else
+    case "$(printf '%s\n' "$detected" | grep -c .)" in
+      0) die "no VCS adapter detects $path" ;;
+      1) vcs="$detected" ;;
+      *) die "$path matches several VCS adapters ($(echo "$detected" | xargs)): select one with --vcs" ;;
+    esac
+  fi
+
+  local remotes url="$opt_url"
+  remotes="$(endpoint_exec "$endpoint" adapter "$vcs" remotes "$root/$path")"
+  if [[ -n "$url" ]]; then
+    printf '%s\n' "$remotes" | grep -qxF "$url" || die "$path has no remote with the URL $url"
+  else
+    case "$(printf '%s\n' "$remotes" | grep -c .)" in
+      0) die "$path has no remotes" ;;
+      1) url="$remotes" ;;
+      *) die "$path has several remotes: select one with --url (one of: $(echo "$remotes" | xargs))" ;;
+    esac
+  fi
+
+  store_project_yaml "$name" "$(P="$path" V="$vcs" U="$url" edit_checkouts "$(project_config_key "$name" project.yaml)" \
+    '.checkouts = ((.checkouts // []) + [{"path": strenv(P), "vcs": strenv(V), "url": strenv(U)}])')"
+  log "Adopted $path as a $vcs checkout of $name with the remote $url"
+}
+
+cmd_checkout_remove() {
+  local name="$1"
+  local path="$2"
+  require_project "$name"
+  require_checkout "$(project_definition "$name")" "$path"
+  local project_yaml
+  project_yaml="$(P="$path" edit_checkouts "$(project_config_key "$name" project.yaml)" 'del(.checkouts[] | select(.path == strenv(P)))')"
+  if [[ "$opt_keep_files" == false ]]; then
+    local endpoint
+    open_project_endpoint "$name" endpoint
+    log "Deleting $path"
+    endpoint_exec "$endpoint" remove "$(endpoint_root "$endpoint")" "$path"
+  fi
+  store_project_yaml "$name" "$project_yaml"
+  log "Removed checkout $path from $name"
+}
+
+cmd_checkout_list() {
+  local name="$1"
+  require_project "$name"
+  local checkouts
+  checkouts="$(definition_checkouts "$(project_definition "$name")")"
+  if [[ -z "$checkouts" ]]; then
+    log "Project $name has no checkouts"
+    return
+  fi
+  { printf 'PATH\tVCS\tURL\n'; printf '%s\n' "$checkouts"; } | column -t -s $'\t'
+}
+
+cmd_project_hook() {
+  local hook="$1"
+  local name="$2"
+  shift 2
+  [[ "$hook" == sync ]] || die "unknown hook: $hook (expected sync)"
+  require_project "$name"
+  local definition endpoint
+  definition="$(project_definition "$name")"
+  open_project_endpoint "$name" endpoint
+  ensure_work_dir
+  : >"$work_dir/changed"
+  local checkout workspace location found=" "
+  while IFS="$US" read -r -d "$RS" checkout workspace location; do
+    [[ "$location" == inside ]] || continue
+    if [[ $# -gt 0 && " $* " != *" $workspace "* ]]; then
+      continue
+    fi
+    found+="$workspace "
+    printf '%s%s%s%s' "$checkout" "$US" "$workspace" "$RS" >>"$work_dir/changed"
+  done < <(endpoint_workspaces "$endpoint" "$definition")
+  for workspace in "$@"; do
+    [[ "$found" == *" $workspace "* ]] || die "$workspace is not a workspace of $name"
+  done
+  if [[ ! -s "$work_dir/changed" ]]; then
+    printf '%s' "$RS" >"$work_dir/changed"
+  fi
+  run_sync_hooks "$endpoint" "$name" "$definition" manual "$work_dir/changed"
+}

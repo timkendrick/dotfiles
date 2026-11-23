@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MANIFEST_HEADER="dev-vcs-manifest git 1"
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") <subcommand> <arguments>
+
+VCS adapter of "dev project" for git repositories. Paths are directories of the main worktree,
+except for "files", which takes any worktree.
+
+Subcommands:
+  detect <path>                    Exit 0 if <path> is the top level of a git worktree
+  remotes <path>                   Print the remote URLs, one per line
+  check <path> <url>               Fetch from the remote with <url>, and print the findings that
+                                   block or affect a sync as "<kind> TAB <severity> TAB <detail>"
+  workspaces <path>                Print the worktree paths, NUL-separated
+  manifest <path> <url>            Print the worktrees and the local branches, for restore
+  files <path>                     Print the files of a worktree as NUL-terminated entries:
+                                   "T<path>" for tracked files, "I<path>" for ignored files
+  clone <url> <path>               Clone the repository
+  restore <path> <url> <manifest>  Fetch, recreate missing worktrees, and move each worktree and
+                                   branch to its recorded commit. Print the paths of the changed
+                                   worktrees, NUL-separated.
+
+Options:
+  -h, --help                       Show this help message and exit
+EOF
+}
+
+log() {
+  echo "[vcs-adapter git] $*" >&2
+}
+
+die() {
+  log "Error: $*"
+  exit 1
+}
+
+# Print a path relative to a base directory. Both paths must be absolute and normalized.
+relative_path() {
+  local base="$1"
+  local target="$2"
+  if [[ "$target" == "$base" ]]; then
+    echo .
+    return
+  fi
+  local prefix=""
+  while [[ "$target" != "$base"/* && "$base" != / ]]; do
+    base="${base%/*}"
+    [[ -n "$base" ]] || base=/
+    prefix="../$prefix"
+  done
+  if [[ "$base" == / ]]; then
+    echo "$prefix${target#/}"
+  else
+    echo "$prefix${target#"$base"/}"
+  fi
+}
+
+# Print the name of the remote whose URL is exactly <url>
+remote_name() {
+  local path="$1"
+  local url="$2"
+  local name remote_url
+  for name in $(git -C "$path" remote); do
+    while IFS= read -r remote_url; do
+      if [[ "$remote_url" == "$url" ]]; then
+        echo "$name"
+        return
+      fi
+    done < <(git -C "$path" remote get-url --all "$name")
+  done
+  die "$path has no remote with the URL $url"
+}
+
+# Print the worktree paths, one per line
+worktree_paths() {
+  git -C "$1" worktree list --porcelain | sed -n 's/^worktree //p'
+}
+
+# Print a finding with tabs and line breaks in the detail replaced by spaces
+finding() {
+  printf '%s\t%s\t%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\t\n' '  ')"
+}
+
+cmd_detect() {
+  local path="$1"
+  [[ -e "$path/.git" ]] || return 1
+  local top
+  top="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [[ "$(cd "$top" && pwd -P)" == "$(cd "$path" && pwd -P)" ]]
+}
+
+cmd_remotes() {
+  local path="$1"
+  local name
+  for name in $(git -C "$path" remote); do
+    git -C "$path" remote get-url --all "$name"
+  done | awk '!seen[$0]++'
+}
+
+cmd_check() {
+  local path="$1"
+  local url="$2"
+  local remote root
+  remote="$(remote_name "$path" "$url")"
+  git -C "$path" fetch --quiet --prune "$remote" >&2 || die "cannot fetch from $url"
+  root="$(cd "$path" && pwd -P)"
+  local worktree name count
+  while IFS= read -r worktree; do
+    [[ -d "$worktree" ]] || continue
+    name="$(relative_path "$root" "$(cd "$worktree" && pwd -P)")"
+    count="$(git -C "$worktree" status --porcelain --untracked-files=normal | grep -c . || true)"
+    if [[ "$count" -gt 0 ]]; then
+      finding dirty refuse "$count changed or untracked files in worktree $name"
+    fi
+    count="$(git -C "$worktree" ls-files --unmerged | cut -f2 | sort -u | grep -c . || true)"
+    if [[ "$count" -gt 0 ]]; then
+      finding conflicts refuse "$count unmerged files in worktree $name"
+    fi
+    if ! git -C "$worktree" symbolic-ref --quiet HEAD >/dev/null && git -C "$worktree" rev-parse --verify --quiet HEAD >/dev/null; then
+      count="$(git -C "$worktree" rev-list --count HEAD --not --remotes="$remote")"
+      if [[ "$count" -gt 0 ]]; then
+        finding unpushed refuse "$count commits on the detached HEAD of worktree $name"
+      fi
+    fi
+  done < <(worktree_paths "$path")
+  local branch
+  while IFS= read -r branch; do
+    count="$(git -C "$path" rev-list --count "refs/heads/$branch" --not --remotes="$remote")"
+    if [[ "$count" -gt 0 ]]; then
+      finding unpushed refuse "$count commits on branch $branch that no ref of $remote reaches"
+    fi
+  done < <(git -C "$path" for-each-ref --format='%(refname:short)' refs/heads)
+  count="$(git -C "$path" stash list | grep -c . || true)"
+  if [[ "$count" -gt 0 ]]; then
+    finding stash warn "$count stashes stay on this replica"
+  fi
+}
+
+cmd_workspaces() {
+  local worktree
+  while IFS= read -r worktree; do
+    [[ -d "$worktree" ]] && printf '%s\0' "$(cd "$worktree" && pwd -P)"
+  done < <(worktree_paths "$1")
+  return 0
+}
+
+cmd_manifest() {
+  local path="$1"
+  local url="$2"
+  local remote root
+  remote="$(remote_name "$path" "$url")"
+  root="$(cd "$path" && pwd -P)"
+  echo "$MANIFEST_HEADER"
+  local worktree branch commit
+  while IFS= read -r worktree; do
+    [[ -d "$worktree" ]] || continue
+    commit="$(git -C "$worktree" rev-parse --verify --quiet HEAD || true)"
+    [[ -n "$commit" ]] || continue
+    branch="$(git -C "$worktree" symbolic-ref --quiet --short HEAD || echo -)"
+    printf 'worktree\t%s\t%s\t%s\n' "$(relative_path "$root" "$(cd "$worktree" && pwd -P)")" "$branch" "$commit"
+  done < <(worktree_paths "$path")
+  local upstream
+  while IFS=$'\t' read -r branch commit upstream; do
+    if [[ "$upstream" == "refs/remotes/$remote/"* ]]; then
+      upstream="${upstream#"refs/remotes/$remote/"}"
+    else
+      upstream=-
+    fi
+    printf 'branch\t%s\t%s\t%s\n' "$branch" "$commit" "$upstream"
+  done < <(git -C "$path" for-each-ref --format='%(refname:short)%09%(objectname)%09%(upstream)' refs/heads)
+}
+
+cmd_files() {
+  local path="$1"
+  git -C "$path" ls-files -z --cached | while IFS= read -r -d '' file; do
+    printf 'T%s\0' "$file"
+  done
+  git -C "$path" ls-files -z --others --ignored --exclude-standard | while IFS= read -r -d '' file; do
+    printf 'I%s\0' "$file"
+  done
+}
+
+cmd_clone() {
+  local url="$1"
+  local path="$2"
+  git clone --quiet "$url" "$path" >&2
+}
+
+commit_exists() {
+  git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null
+}
+
+# Print the state of a worktree: "<branch or -> <commit>"
+worktree_state() {
+  local branch commit
+  branch="$(git -C "$1" symbolic-ref --quiet --short HEAD || echo -)"
+  commit="$(git -C "$1" rev-parse --verify --quiet HEAD || echo -)"
+  echo "$branch $commit"
+}
+
+# Move a worktree to its recorded branch and commit
+move_worktree() {
+  local worktree="$1"
+  local remote="$2"
+  local branch="$3"
+  local commit="$4"
+  if [[ "$branch" == - ]]; then
+    if commit_exists "$worktree" "$commit"; then
+      git -C "$worktree" checkout --quiet --detach "$commit" >&2
+    else
+      log "Warning: commit $commit is not on the remote: worktree $worktree stays unchanged"
+    fi
+    return
+  fi
+  if commit_exists "$worktree" "$commit"; then
+    git -C "$worktree" checkout --quiet --ignore-other-worktrees -B "$branch" "$commit" >&2
+  elif git -C "$worktree" rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null; then
+    log "Warning: commit $commit is not on the remote: branch $branch moves to $remote/$branch"
+    git -C "$worktree" checkout --quiet --ignore-other-worktrees -B "$branch" "refs/remotes/$remote/$branch" >&2
+  else
+    log "Warning: commit $commit is not on the remote: worktree $worktree stays unchanged"
+  fi
+}
+
+cmd_restore() {
+  local path="$1"
+  local url="$2"
+  local manifest="$3"
+  [[ "$(head -n 1 "$manifest")" == "$MANIFEST_HEADER" ]] || die "$manifest is not a manifest of this adapter"
+  local remote root
+  remote="$(remote_name "$path" "$url")"
+  git -C "$path" fetch --quiet --prune "$remote" >&2 || die "cannot fetch from $url"
+  root="$(cd "$path" && pwd -P)"
+
+  local kind first second third extra checked_out=" "
+  while IFS=$'\t' read -r kind first second third extra; do
+    case "$kind" in
+      worktree|branch) [[ -n "$third" && -z "$extra" ]] || die "invalid manifest line: $kind $first" ;;
+      *) die "unknown manifest field: $kind" ;;
+    esac
+    [[ "$kind" == worktree ]] || continue
+    local worktree="$root/$first" before created=false
+    if [[ "$first" == . ]]; then
+      worktree="$root"
+    fi
+    if [[ ! -d "$worktree" ]]; then
+      if ! commit_exists "$root" "$third"; then
+        log "Warning: commit $third is not on the remote: worktree $first is not created"
+        continue
+      fi
+      git -C "$root" worktree prune
+      git -C "$root" worktree add --quiet --detach "$worktree" "$third" >&2
+      created=true
+    fi
+    before="$(worktree_state "$worktree")"
+    move_worktree "$worktree" "$remote" "$second" "$third"
+    [[ "$second" == - ]] || checked_out+="$second "
+    if [[ "$created" == true || "$(worktree_state "$worktree")" != "$before" ]]; then
+      printf '%s\0' "$(cd "$worktree" && pwd -P)"
+    fi
+  done < <(tail -n +2 "$manifest")
+
+  local branch commit upstream
+  while IFS=$'\t' read -r kind branch commit upstream; do
+    [[ "$kind" == branch ]] || continue
+    if [[ "$checked_out" != *" $branch "* ]]; then
+      if commit_exists "$root" "$commit"; then
+        if ! git -C "$root" branch --force "$branch" "$commit" >/dev/null 2>&1; then
+          log "Warning: branch $branch is checked out in another worktree and stays unchanged"
+        fi
+      elif ! git -C "$root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+        log "Warning: commit $commit of branch $branch is not on the remote: the branch is not created"
+        continue
+      fi
+    fi
+    if [[ "$upstream" != - ]] && git -C "$root" rev-parse --verify --quiet "refs/remotes/$remote/$upstream" >/dev/null; then
+      git -C "$root" branch --quiet --set-upstream-to "$remote/$upstream" "$branch" >/dev/null
+    fi
+  done < <(tail -n +2 "$manifest")
+}
+
+[[ $# -ge 1 ]] || { usage >&2; exit 1; }
+subcommand="$1"
+shift
+case "$subcommand" in
+  -h|--help) usage; exit 0 ;;
+  detect|remotes|workspaces|files) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
+  check|manifest|clone) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
+  restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
+esac
+"cmd_$subcommand" "$@"

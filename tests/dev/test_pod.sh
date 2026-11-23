@@ -1,0 +1,106 @@
+# shellcheck shell=bash
+# Tests of the pod script, run on local endpoints
+
+# Print the file records of a scan as "<type>|<path>" lines, sorted
+scan_summary() {
+  show_records | awk -F'|' '$1 == "F" { print $2 "|" $6 } $1 == "W" { print "W|" $2 "|" $3 }' | LC_ALL=C sort
+}
+
+test_pod_scan_state() {
+  mkdir -p root/zsh root/dev/sshd root/other
+  echo history >root/zsh/history
+  echo key >root/dev/sshd/key
+  echo other >root/other/file
+  ln -s history root/zsh/link
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  assert_eq "f|dev/sshd/key
+f|zsh/history
+l|zsh/link" "$(endpoint_exec "$endpoint" scan-state "$PWD/root" zsh dev missing | scan_summary)"
+  local history_hash link_hash
+  history_hash="$(printf 'history\n' | sha256sum | cut -c1-64)"
+  link_hash="$(printf 'history' | sha256sum | cut -c1-64)"
+  local records
+  records="$(endpoint_exec "$endpoint" scan-state "$PWD/root" zsh | show_records)"
+  assert_contains "$records" "F|f|644|8|$history_hash|zsh/history"
+  assert_contains "$records" "|$link_hash|zsh/link"
+}
+
+test_pod_scan_project_skips_tracked_files() {
+  setup_vcs
+  mkdir -p root/notes
+  git clone --quiet "$remote_url" root/repo 2>/dev/null
+  commit_file root/repo tracked
+  printf '.env\n' >root/repo/.gitignore
+  git -C root/repo add .gitignore
+  git -C root/repo commit --quiet -m ignore
+  echo secret >root/repo/.env
+  echo note >root/notes/a.md
+  git -C root/repo worktree add --quiet --detach ../repo-wt
+  echo wt >root/repo-wt/.env
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  assert_eq "W|repo|repo
+W|repo|repo-wt
+f|notes/a.md
+f|repo-wt/.env
+f|repo/.env" "$(endpoint_exec "$endpoint" scan-project "$PWD/root" repo git | scan_summary)"
+}
+
+test_pod_workspaces_outside_root() {
+  setup_vcs
+  mkdir root
+  git clone --quiet "$remote_url" root/repo 2>/dev/null
+  commit_file root/repo a
+  git -C root/repo worktree add --quiet --detach ../../outside
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  local output
+  output="$(endpoint_exec "$endpoint" workspaces "$PWD/root" repo git missing git | show_records)"
+  assert_contains "$output" "repo|repo|inside"
+  assert_contains "$output" "repo|$(cd outside && pwd -P)|outside"
+  assert_not_contains "$output" missing
+}
+
+test_pod_read_write_delete() {
+  mkdir -p left/a right
+  echo one >left/a/file
+  chmod 755 left/a/file
+  ln -s file left/a/link
+  local left right
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  printf "a/file${RS}a/link${RS}" | endpoint_exec --stdin "$left" read "$PWD/left" \
+    | endpoint_exec --stdin "$right" write "$PWD/right"
+  assert_eq one "$(cat right/a/file)"
+  [[ -x right/a/file ]] || fail "the mode was not kept"
+  assert_eq file "$(readlink right/a/link)"
+  printf "a/file${RS}" | endpoint_exec --stdin "$right" delete "$PWD/right"
+  [[ ! -e right/a/file ]] || fail "the file was not deleted"
+}
+
+test_pod_run_hooks() {
+  mkdir -p root/ws
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  endpoint_exec "$endpoint" run-hooks "$PWD/root" merge 'echo "project $DEV_HOOK_TRIGGER" >>log' \
+    ws 'echo "ws $DEV_HOOK_TRIGGER $(basename "$PWD")" >>../log' 2>/dev/null
+  assert_eq "ws merge ws
+project merge" "$(cat root/log)"
+  assert_status 1 endpoint_exec "$endpoint" run-hooks "$PWD/root" merge "" ws false
+}
+
+test_pod_detect_and_path_state() {
+  setup_vcs
+  mkdir -p root/empty root/plain
+  echo x >root/plain/x
+  jj git init --quiet root/both 2>/dev/null
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  assert_eq "git
+jj" "$(endpoint_exec "$endpoint" detect "$PWD/root" both)"
+  assert_eq "" "$(endpoint_exec "$endpoint" detect "$PWD/root" plain)"
+  assert_eq missing "$(endpoint_exec "$endpoint" path-state "$PWD/root" nope)"
+  assert_eq empty "$(endpoint_exec "$endpoint" path-state "$PWD/root" empty)"
+  assert_eq nonempty "$(endpoint_exec "$endpoint" path-state "$PWD/root" plain)"
+}

@@ -1,0 +1,416 @@
+#!/usr/bin/env bash
+# Pod-side commands of "dev"
+# dev sends this script with each "kubectl exec" (bash -c <script> dev-pod <command> <args>), so the
+# pod runs the same version as the local machine. The tests run it locally.
+# Records use RS (\036) as the record separator and US (\037) as the field separator.
+set -euo pipefail
+
+RS=$'\036'
+US=$'\037'
+ADAPTERS_PATH="${DEV_ADAPTERS_PATH:-/opt/dotfiles/config/dev/vcs-adapters}"
+# Nobody can confirm a host key prompt in a helper pod
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o StrictHostKeyChecking=accept-new}"
+
+usage() {
+  cat <<EOF
+Usage: dev-pod <command> <arguments>
+
+Pod-side commands of dev. Paths are relative to <root> unless noted otherwise.
+
+Commands:
+  adapter <vcs> <subcommand> <argument>...
+                                Run a VCS adapter
+  detect <root> <path>          Print the names of the adapters that detect <path>, one per line
+  path-state <root> <path>      Print "missing", "empty" or "nonempty"
+  remove <root> <path>          Delete <path> and everything below it
+  workspaces <root> [<checkout> <vcs>]...
+                                Print "<checkout> US <workspace> US inside|outside RS" for each
+                                workspace of each existing checkout. Workspaces inside <root> are
+                                relative to <root>, others are absolute.
+  checks <root> [<checkout> <vcs> <url>]...
+                                Print "<checkout> US <kind> US <severity> US <detail> RS" for each
+                                finding of each existing checkout
+  manifests <root> [<checkout> <vcs> <url>]...
+                                Print "<checkout> US <manifest> RS" for each existing checkout
+  restore <root> <trigger> [<checkout> <vcs> <url>]...
+                                Read "<checkout> US <manifest> RS" records on stdin. Clone missing
+                                checkouts, and restore each checkout from its manifest. Print the
+                                changed workspaces as "<workspace> RS".
+  run-hooks <root> <trigger> <project-hook> [<workspace> <command>]...
+                                Run each command in its workspace, then the project hook in <root>
+  scan-state <root> <dir>...    Print the files below the given directories
+  scan-project <root> [<checkout> <vcs>]...
+                                Print the files of the project root that no checkout tracks, and
+                                the workspaces
+  read <root>                   Read paths as RS-terminated records on stdin, and write a tar
+                                archive of these files to stdout
+  write <root>                  Extract a tar archive from stdin
+  delete <root>                 Read paths as RS-terminated records on stdin, and delete them
+  lost-files <home> <marker> <excluded>...
+                                Print the files below <home> that are newer than <marker>, except
+                                below the excluded absolute paths
+  -h, --help                    Show this help message and exit
+
+File records of scan-state and scan-project are
+"F US <type> US <mode> US <size> US <hash> US <path> RS", where <type> is "f" or "l", and <hash> is
+the SHA-256 of the file content or of the symlink target. scan-project also prints
+"W US <checkout> US <workspace> RS" records.
+EOF
+}
+
+log() {
+  echo "[dev-pod] $*" >&2
+}
+
+die() {
+  log "Error: $*"
+  exit 1
+}
+
+adapter() {
+  local vcs="$1"
+  shift
+  [[ -x "$ADAPTERS_PATH/$vcs" ]] || die "unknown VCS adapter: $vcs"
+  "$ADAPTERS_PATH/$vcs" "$@"
+}
+
+real_dir() {
+  (cd "$1" && pwd -P)
+}
+
+cmd_detect() {
+  local root="$1"
+  local path="$root/$2"
+  [[ -d "$path" ]] || die "$2 is not a directory"
+  local adapter_path
+  for adapter_path in "$ADAPTERS_PATH"/*; do
+    [[ -x "$adapter_path" ]] || continue
+    if "$adapter_path" detect "$path" >/dev/null 2>&1; then
+      echo "${adapter_path##*/}"
+    fi
+  done
+}
+
+cmd_path_state() {
+  local path="$1/$2"
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
+    echo missing
+  elif [[ -d "$path" && -z "$(ls -A "$path")" ]]; then
+    echo empty
+  else
+    echo nonempty
+  fi
+}
+
+cmd_remove() {
+  rm -rf "${1:?}/${2:?}"
+}
+
+# Run a function for each checkout triple or pair of the arguments
+# Usage: for_checkouts <fields-per-checkout> <function> <root> <argument>...
+for_checkouts() {
+  local fields="$1"
+  local function="$2"
+  local root="$3"
+  shift 3
+  [[ $(($# % fields)) -eq 0 ]] || die "invalid checkout arguments"
+  while [[ $# -gt 0 ]]; do
+    if [[ -d "$root/$1" ]]; then
+      "$function" "$root" "${@:1:$fields}"
+    fi
+    shift "$fields"
+  done
+}
+
+print_workspaces() {
+  local root="$1"
+  local checkout="$2"
+  local vcs="$3"
+  local real_root workspace
+  real_root="$(real_dir "$root")"
+  while IFS= read -r -d '' workspace; do
+    if [[ "$workspace" == "$real_root" ]]; then
+      printf '%s%s%s%s%s%s' "$checkout" "$US" . "$US" inside "$RS"
+    elif [[ "$workspace" == "$real_root"/* ]]; then
+      printf '%s%s%s%s%s%s' "$checkout" "$US" "${workspace#"$real_root"/}" "$US" inside "$RS"
+    else
+      printf '%s%s%s%s%s%s' "$checkout" "$US" "$workspace" "$US" outside "$RS"
+    fi
+  done < <(adapter "$vcs" workspaces "$root/$checkout")
+}
+
+cmd_workspaces() {
+  for_checkouts 2 print_workspaces "$@"
+}
+
+print_checks() {
+  local root="$1"
+  local checkout="$2"
+  local vcs="$3"
+  local url="$4"
+  local kind severity detail
+  while IFS=$'\t' read -r kind severity detail; do
+    [[ -n "$kind" ]] || continue
+    printf '%s%s%s%s%s%s%s%s' "$checkout" "$US" "$kind" "$US" "$severity" "$US" "$detail" "$RS"
+  done < <(adapter "$vcs" check "$root/$checkout" "$url")
+}
+
+cmd_checks() {
+  for_checkouts 3 print_checks "$@"
+}
+
+print_manifest() {
+  local root="$1"
+  local checkout="$2"
+  local vcs="$3"
+  local url="$4"
+  printf '%s%s%s%s' "$checkout" "$US" "$(adapter "$vcs" manifest "$root/$checkout" "$url")" "$RS"
+}
+
+cmd_manifests() {
+  for_checkouts 3 print_manifest "$@"
+}
+
+cmd_restore() {
+  local root="$1"
+  shift
+  [[ $(($# % 3)) -eq 0 ]] || die "invalid checkout arguments"
+  local manifests
+  manifests="$(mktemp -d)"
+  local record checkout manifest
+  while IFS= read -r -d "$RS" record; do
+    checkout="${record%%"$US"*}"
+    manifest="${record#*"$US"}"
+    mkdir -p "$manifests/$checkout"
+    printf '%s\n' "$manifest" >"$manifests/$checkout/manifest"
+  done
+  local real_root
+  mkdir -p "$root"
+  real_root="$(real_dir "$root")"
+  while [[ $# -gt 0 ]]; do
+    local path="$1" vcs="$2" url="$3"
+    shift 3
+    [[ -f "$manifests/$path/manifest" ]] || continue
+    if [[ "$(cmd_path_state "$root" "$path")" != nonempty ]]; then
+      log "Cloning $path"
+      rmdir "$root/$path" 2>/dev/null || true
+      mkdir -p "$(dirname "$root/$path")"
+      adapter "$vcs" clone "$url" "$root/$path"
+      printf '%s%s' "$path" "$RS"
+    fi
+    log "Restoring $path"
+    local workspace
+    while IFS= read -r -d '' workspace; do
+      if [[ "$workspace" == "$real_root" ]]; then
+        printf '.%s' "$RS"
+      elif [[ "$workspace" == "$real_root"/* ]]; then
+        printf '%s%s' "${workspace#"$real_root"/}" "$RS"
+      fi
+    done < <(adapter "$vcs" restore "$root/$path" "$url" "$manifests/$path/manifest")
+  done
+  rm -rf "$manifests"
+}
+
+# Export one env var per file of the mounted env secrets, as the shell does
+load_env_dirs() {
+  local dir file name
+  [[ -n "${DOTFILES_ENV_MOUNT_DIR:-}" && -d "$DOTFILES_ENV_MOUNT_DIR" ]] || return 0
+  for dir in "$DOTFILES_ENV_MOUNT_DIR"/*/; do
+    for file in "$dir"*; do
+      [[ -f "$file" ]] || continue
+      name="${file##*/}"
+      [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+      export "$name=$(cat "$file")"
+    done
+  done
+}
+
+cmd_run_hooks() {
+  local root="$1"
+  local trigger="$2"
+  local project_hook="$3"
+  shift 3
+  [[ $(($# % 2)) -eq 0 ]] || die "invalid hook arguments"
+  load_env_dirs
+  export DEV_HOOK_TRIGGER="$trigger"
+  while [[ $# -gt 0 ]]; do
+    log "Running the sync hook in $2: $1"
+    (cd "$root/$1" && bash -c "$2") >&2 || die "the sync hook failed in $1"
+    shift 2
+  done
+  if [[ -n "$project_hook" ]]; then
+    log "Running the project sync hook: $project_hook"
+    (cd "$root" && bash -c "$project_hook") >&2 || die "the project sync hook failed"
+  fi
+}
+
+# Print the file records of the files below the given directories, relative to <root>
+# Reads NUL-terminated paths relative to <root> on stdin.
+print_file_records() {
+  local root="$1"
+  local metadata hashes
+  metadata="$(mktemp)"
+  hashes="$(mktemp)"
+  local list
+  list="$(mktemp)"
+  cat >"$list"
+  if [[ ! -s "$list" ]]; then
+    rm -f "$metadata" "$hashes" "$list"
+    return
+  fi
+  (
+    cd "$root"
+    if find . -maxdepth 0 -printf '' 2>/dev/null; then
+      xargs -0 stat --printf "%F$US%a$US%s$US%n$RS" <"$list" >"$metadata"
+    else
+      xargs -0 stat -f "%HT$US%Lp$US%z$US%N$RS" <"$list" >"$metadata"
+    fi
+    # Hash regular files only. Symlinks get the hash of their target text below.
+    while IFS= read -r -d '' path; do
+      [[ -L "$path" || ! -f "$path" ]] || printf '%s\0' "$path"
+    done <"$list" | xargs -0 sha256sum -z 2>/dev/null >"$hashes" || true
+    while IFS= read -r -d '' path; do
+      if [[ -L "$path" ]]; then
+        printf '%s  %s\0' "$(printf '%s' "$(readlink "$path")" | sha256sum | cut -c1-64)" "$path"
+      fi
+    done <"$list" >>"$hashes"
+  )
+  tr '\0' "$RS" <"$hashes" >"$hashes.records"
+  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v hashes="$hashes.records" '
+    BEGIN {
+      while ((getline record < hashes) > 0) hash[substr(record, 67)] = substr(record, 1, 64)
+    }
+    {
+      # BSD stat ends each entry with a line break
+      sub(/^\n/, "")
+      type = $1
+      if (type ~ /^(regular|Regular)/) type = "f"
+      else if (type ~ /^(symbolic|Symbolic)/) type = "l"
+      else next
+      path = $4
+      sub(/^\.\//, "", path)
+      printf "F%s%s%s%s%s%s%s%s%s%s%s", FS, type, FS, $2, FS, $3, FS, hash[$4], FS, path, RS
+    }
+  ' "$metadata"
+  rm -f "$metadata" "$hashes" "$hashes.records" "$list"
+}
+
+# Exit with an error if a path below the directories has a separator character
+check_separators() {
+  local found
+  found="$(find "$@" \( -name "*$RS*" -o -name "*$US*" \) -print -quit 2>/dev/null || true)"
+  [[ -z "$found" ]] || die "unsupported file name (control character): $found"
+}
+
+cmd_scan_state() {
+  local root="$1"
+  shift
+  local dirs=() dir
+  for dir in "$@"; do
+    [[ -d "$root/$dir" ]] && dirs+=("./$dir")
+  done
+  [[ ${#dirs[@]} -gt 0 ]] || return 0
+  (cd "$root" && check_separators "${dirs[@]}")
+  (cd "$root" && find "${dirs[@]}" \( -type f -o -type l \) -print0) | print_file_records "$root"
+}
+
+cmd_scan_project() {
+  local root="$1"
+  shift
+  [[ $(($# % 2)) -eq 0 ]] || die "invalid checkout arguments"
+  [[ -d "$root" ]] || return 0
+  (cd "$root" && check_separators .)
+  local tracked workspaces
+  tracked="$(mktemp)"
+  workspaces="$(mktemp)"
+  cmd_workspaces "$root" "$@" >"$workspaces"
+  local record checkout workspace location vcs
+  while IFS= read -r -d "$RS" record; do
+    checkout="${record%%"$US"*}"
+    workspace="${record#*"$US"}"
+    location="${workspace#*"$US"}"
+    workspace="${workspace%"$US"*}"
+    [[ "$location" == inside ]] || continue
+    printf 'W%s%s%s%s%s' "$US" "$checkout" "$US" "$workspace" "$RS"
+    vcs=""
+    local index=1
+    while [[ $index -le $# ]]; do
+      if [[ "${!index}" == "$checkout" ]]; then
+        local next=$((index + 1))
+        vcs="${!next}"
+      fi
+      index=$((index + 2))
+    done
+    local entry
+    while IFS= read -r -d '' entry; do
+      if [[ "$entry" == T* ]]; then
+        if [[ "$workspace" == . ]]; then
+          printf "%s$RS" "${entry#T}"
+        else
+          printf "%s/%s$RS" "$workspace" "${entry#T}"
+        fi
+      fi
+    done < <(adapter "$vcs" files "$root/$workspace") >>"$tracked"
+  done <"$workspaces"
+  (
+    cd "$root"
+    find . \( -name .git -o -name .jj \) -prune -o \( -type f -o -type l \) -print0
+  ) | tr '\0' "$RS" | LC_ALL=C awk -v RS="$RS" -v tracked="$tracked" '
+    BEGIN { while ((getline line < tracked) > 0) known[line] = 1 }
+    { path = substr($0, 3); if (!(path in known)) printf "./%s%s", path, RS }
+  ' | tr "$RS" '\0' | print_file_records "$root"
+  rm -f "$tracked" "$workspaces"
+}
+
+cmd_read() {
+  local root="$1"
+  tr "$RS" '\0' | tar --create --file - --directory "$root" --null --files-from - --no-recursion
+}
+
+cmd_write() {
+  local root="$1"
+  mkdir -p "$root"
+  tar --extract --file - --directory "$root" --no-same-owner --preserve-permissions
+}
+
+cmd_delete() {
+  local root="$1"
+  local path
+  while IFS= read -r -d "$RS" path; do
+    rm -f "$root/$path"
+  done
+}
+
+cmd_lost_files() {
+  local home="$1"
+  local marker="$2"
+  shift 2
+  local prune=() path
+  for path in "$@"; do
+    prune+=(-path "$path" -prune -o)
+  done
+  find "$home" -xdev ${prune[@]+"${prune[@]}"} \( -type f -o -type l \) -newer "$marker" -print
+}
+
+[[ $# -ge 1 ]] || { usage >&2; exit 1; }
+command="$1"
+shift
+case "$command" in
+  -h|--help) usage ;;
+  adapter) adapter "$@" ;;
+  detect) cmd_detect "$@" ;;
+  path-state) cmd_path_state "$@" ;;
+  remove) cmd_remove "$@" ;;
+  workspaces) cmd_workspaces "$@" ;;
+  checks) cmd_checks "$@" ;;
+  manifests) cmd_manifests "$@" ;;
+  restore) cmd_restore "$@" ;;
+  run-hooks) cmd_run_hooks "$@" ;;
+  scan-state) cmd_scan_state "$@" ;;
+  scan-project) cmd_scan_project "$@" ;;
+  read) cmd_read "$@" ;;
+  write) cmd_write "$@" ;;
+  delete) cmd_delete "$@" ;;
+  lost-files) cmd_lost_files "$@" ;;
+  *) log "Unknown command: $command"; usage >&2; exit 1 ;;
+esac

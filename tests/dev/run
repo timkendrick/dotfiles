@@ -50,7 +50,7 @@ done
 
 # shellcheck source=lib/dev/constants.sh
 source "$DOTFILES_PATH/lib/dev/constants.sh"
-for library in common registry build workload project namespace env plugins sshkey state engine sync backup; do
+for library in common registry build workload endpoint project checkout namespace env plugins sshkey state engine sync backup; do
   # shellcheck source=/dev/null
   source "$LIB_PATH/$library.sh"
 done

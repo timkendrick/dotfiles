@@ -247,6 +247,82 @@ dev project delete grfn [--keep-volume]
 - A change to `project.yaml` restarts a running container. A stopped container uses the new config at the next `start`.
 - `delete` deletes the project resources and the SSH host entry. It waits 10 seconds before it deletes the volume. Press Ctrl+C to abort, or use `--yes` to skip the wait. `--keep-volume` keeps the volume.
 
+### Checkouts
+
+A checkout is a VCS repository inside the project root. A checkout has one or more workspaces: jj workspaces or git worktrees. Workspaces can lie outside the checkout path, e.g. in a sibling directory, but they must lie inside the project root to sync.
+
+```bash
+dev project checkout add grfn grfn --vcs jj --url git@gitlab.com:example/grfn.git
+dev project checkout adopt grfn tools          # record an existing repository
+dev project checkout remove grfn tools [--keep-files]
+dev project checkout list grfn
+```
+
+- `add` clones the repository and records it in `project.yaml`. It refuses a non-empty path unless `--overwrite` is given.
+- `adopt` detects the VCS. A colocated jj repository matches both `jj` and `git`, so `adopt` then requires `--vcs`. `--url` must match a remote of the repository. It is optional if the repository has exactly one remote.
+- `remove` deletes the config entry and the checkout directory. With `--keep-files`, the files stay and become untracked files of the project.
+
+These commands run in the project container if it runs, and in a helper pod otherwise.
+
+Checkout paths must not nest. Submodules are not supported.
+
+### VCS adapters
+
+Each checkout uses the VCS adapter that its `vcs` field names. An adapter is an executable in `config/dev/vcs-adapters/`. The project containers and helper pods run the adapters of the image. There are two adapters: `git`, and `jj` (colocated or not).
+
+| Subcommand | Purpose |
+| --- | --- |
+| `detect <path>` | Exit 0 if the directory is a repository of this VCS |
+| `remotes <path>` | Print the remote URLs |
+| `check <path> <url>` | Print the findings that block or affect a sync |
+| `workspaces <path>` | Print the workspace paths |
+| `manifest <path> <url>` | Record the workspace state for a restore |
+| `files <path>` | List the tracked files, and the untracked files that the VCS ignores |
+| `clone <url> <path>` | Clone the repository |
+| `restore <path> <url> <manifest-file>` | Fetch, recreate missing workspaces, and move each workspace to its recorded commit. Print the changed workspaces |
+
+Run an adapter with `--help` for the exact formats. `check` prints one finding per line as `<kind> TAB <severity> TAB <detail>`:
+
+| Kind | Severity | Adapters | Meaning |
+| --- | --- | --- | --- |
+| `unpushed` | `refuse` | jj, git | A commit is not pushed |
+| `dirty` | `refuse` | jj, git | Uncommitted changes: a non-empty working-copy commit, or a dirty worktree |
+| `conflicts` | `refuse` | jj, git | Conflicted commits or unmerged index entries |
+| `divergent` | `refuse` | jj | One change ID on more than one visible commit |
+| `stash` | `warn` | git | A stash stays on the source |
+
+A commit is pushed if a ref of the configured remote reaches it. The configured remote is the remote whose URL equals the checkout `url` exactly. `check` fetches from that remote first.
+
+- git: every local branch and every detached HEAD must be pushed. A local branch that no remote ref reaches counts as unpushed, even without an upstream.
+- jj: every visible commit must be pushed, except the working-copy commits. Anonymous heads count as unpushed: bookmark and push them, or abandon them.
+
+The manifests record:
+
+- git: each worktree with its branch (or detached commit), and each local branch with its commit and upstream.
+- jj: each workspace with the parents of its working-copy commit, and the bookmarks that track the remote.
+
+A restore of a jj workspace starts a new empty working-copy commit on the recorded parents. A restore preserves commits, bookmarks, branches and jj change IDs. It loses the jj operation log and the evolution log.
+
+Helper pods run git with `StrictHostKeyChecking=accept-new`, because nobody can confirm a host key prompt there.
+
+### Sync hooks
+
+A sync hook brings a workspace in line with its files after they change from outside the container, e.g. `pnpm install` after new commits arrive.
+
+- A checkout sync hook (`checkouts[].hooks.sync`) runs in each changed workspace of the checkout.
+- The project sync hook (`hooks.sync`) runs once in the project root, after the checkout sync hooks.
+
+The hooks run with bash, with the env vars of the project container, including the mounted Secrets. The env var `DEV_HOOK_TRIGGER` names the operation that runs the hook: `add`, `handoff`, `merge`, `restore` or `manual`.
+
+Run the hooks by hand:
+
+```bash
+dev project hook sync grfn               # all workspaces, then the project hook
+dev project hook sync grfn grfn-feat     # only the listed workspaces (paths relative to the project root)
+```
+
+`checkout add` runs the checkout sync hook in the new workspace. It does not run the project sync hook.
+
 ## Ports
 
 Forward local ports to ports of a project container. The forwarding runs until you press Ctrl-C:

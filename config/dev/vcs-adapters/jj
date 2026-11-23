@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MANIFEST_HEADER="dev-vcs-manifest jj 1"
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") <subcommand> <arguments>
+
+VCS adapter of "dev project" for jj repositories, colocated or not. Paths are directories of the
+workspace that holds the repository, except for "files", which takes any workspace.
+
+Subcommands:
+  detect <path>                    Exit 0 if <path> has a .jj directory
+  remotes <path>                   Print the remote URLs, one per line
+  check <path> <url>               Fetch from the remote with <url>, and print the findings that
+                                   block or affect a sync as "<kind> TAB <severity> TAB <detail>"
+  workspaces <path>                Print the workspace paths, NUL-separated
+  manifest <path> <url>            Print the workspaces and the tracked bookmarks, for restore
+  files <path>                     Print the files of a workspace as NUL-terminated entries:
+                                   "T<path>" for tracked files, "I<path>" for ignored files
+  clone <url> <path>               Clone the repository
+  restore <path> <url> <manifest>  Fetch, track the recorded bookmarks, recreate missing workspaces,
+                                   and start a new working-copy commit on the recorded parents of
+                                   each workspace. Print the paths of the changed workspaces,
+                                   NUL-separated.
+
+Options:
+  -h, --help                       Show this help message and exit
+EOF
+}
+
+log() {
+  echo "[vcs-adapter jj] $*" >&2
+}
+
+die() {
+  log "Error: $*"
+  exit 1
+}
+
+# Run jj on the repository at a path, without a snapshot of the working copy
+jj_read() {
+  local path="$1"
+  shift
+  jj --repository "$path" --ignore-working-copy --color never "$@"
+}
+
+# Print a path relative to a base directory. Both paths must be absolute and normalized.
+relative_path() {
+  local base="$1"
+  local target="$2"
+  if [[ "$target" == "$base" ]]; then
+    echo .
+    return
+  fi
+  local prefix=""
+  while [[ "$target" != "$base"/* && "$base" != / ]]; do
+    base="${base%/*}"
+    [[ -n "$base" ]] || base=/
+    prefix="../$prefix"
+  done
+  if [[ "$base" == / ]]; then
+    echo "$prefix${target#/}"
+  else
+    echo "$prefix${target#"$base"/}"
+  fi
+}
+
+# Print the name of the remote whose URL is exactly <url>
+remote_name() {
+  local path="$1"
+  local url="$2"
+  local name remote_url
+  while read -r name remote_url; do
+    if [[ "$remote_url" == "$url" ]]; then
+      echo "$name"
+      return
+    fi
+  done < <(jj_read "$path" git remote list)
+  die "$path has no remote with the URL $url"
+}
+
+# Print the workspaces as lines of "<name> TAB <root> TAB <comma-separated parent commits of @>"
+workspace_records() {
+  jj_read "$1" workspace list \
+    -T 'name ++ "\t" ++ self.root() ++ "\t" ++ target.parents().map(|c| c.commit_id()).join(",") ++ "\n"'
+}
+
+# Record the pending file changes of every workspace into its working-copy commit
+snapshot_workspaces() {
+  local path="$1"
+  local name root parents
+  while IFS=$'\t' read -r name root parents; do
+    [[ -d "$root" ]] || continue
+    (
+      cd "$root"
+      if ! jj util snapshot >/dev/null 2>&1; then
+        jj workspace update-stale >/dev/null
+        jj util snapshot >/dev/null
+      fi
+    ) || die "cannot snapshot workspace $name"
+  done < <(workspace_records "$path")
+}
+
+# Print the number of commits in a revset
+revset_count() {
+  jj_read "$1" log --no-graph -r "$2" -T 'commit_id ++ "\n"' | grep -c . || true
+}
+
+finding() {
+  printf '%s\t%s\t%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\t\n' '  ')"
+}
+
+cmd_detect() {
+  [[ -d "$1/.jj" ]]
+}
+
+cmd_remotes() {
+  local name url
+  while read -r name url; do
+    echo "$url"
+  done < <(jj_read "$1" git remote list) | awk '!seen[$0]++'
+}
+
+cmd_check() {
+  local path="$1"
+  local url="$2"
+  local remote
+  remote="$(remote_name "$path" "$url")"
+  jj --repository "$path" git fetch --quiet --remote "$remote" >&2 || die "cannot fetch from $url"
+  snapshot_workspaces "$path"
+  local count names="" name root parents
+  while IFS=$'\t' read -r name root parents; do
+    if [[ "$(revset_count "$path" "\"$name\"@ ~ empty()")" -gt 0 ]]; then
+      names+=" $name"
+    fi
+  done < <(workspace_records "$path")
+  if [[ -n "$names" ]]; then
+    finding dirty refuse "non-empty working copies in workspaces:$names"
+  fi
+  local unpushed="::visible_heads() ~ ::remote_bookmarks(remote=exact:\"$remote\") ~ working_copies()"
+  count="$(revset_count "$path" "$unpushed")"
+  if [[ "$count" -gt 0 ]]; then
+    names="$(jj_read "$path" log --no-graph -r "$unpushed" -T 'local_bookmarks.map(|b| b.name()).join(" ") ++ " "' | xargs)"
+    finding unpushed refuse "$count commits not on remote $remote${names:+ (bookmarks: $names)}"
+  fi
+  count="$(revset_count "$path" 'conflicts()')"
+  if [[ "$count" -gt 0 ]]; then
+    finding conflicts refuse "$count conflicted commits"
+  fi
+  count="$(revset_count "$path" 'divergent()')"
+  if [[ "$count" -gt 0 ]]; then
+    finding divergent refuse "$count divergent commits"
+  fi
+}
+
+cmd_workspaces() {
+  local name root parents
+  while IFS=$'\t' read -r name root parents; do
+    [[ -d "$root" ]] && printf '%s\0' "$(cd "$root" && pwd -P)"
+  done < <(workspace_records "$1")
+  return 0
+}
+
+cmd_manifest() {
+  local path="$1"
+  local url="$2"
+  local remote root
+  remote="$(remote_name "$path" "$url")"
+  root="$(cd "$path" && pwd -P)"
+  echo "$MANIFEST_HEADER"
+  local name workspace_root parents
+  while IFS=$'\t' read -r name workspace_root parents; do
+    [[ -d "$workspace_root" ]] || continue
+    printf 'workspace\t%s\t%s\t%s\n' "$name" "$(relative_path "$root" "$(cd "$workspace_root" && pwd -P)")" "$parents"
+  done < <(workspace_records "$path")
+  local bookmark bookmark_remote tracked
+  while IFS=$'\t' read -r bookmark bookmark_remote tracked; do
+    if [[ "$bookmark_remote" == "$remote" && "$tracked" == true ]]; then
+      printf 'track\t%s\n' "$bookmark"
+    fi
+  done < <(jj_read "$path" bookmark list --all-remotes -T 'name ++ "\t" ++ remote ++ "\t" ++ tracked ++ "\n"')
+}
+
+cmd_files() {
+  local path="$1"
+  local tracked
+  tracked="$(mktemp)"
+  (
+    cd "$path"
+    jj util snapshot >/dev/null
+    jj --ignore-working-copy file list -T 'path ++ "\0"'
+  ) | tr '\0' '\036' >"$tracked"
+  tr '\036' '\0' <"$tracked" | while IFS= read -r -d '' file; do
+    printf 'T%s\0' "$file"
+  done
+  (
+    cd "$path"
+    find . \( -name .jj -o -name .git \) -prune -o \( -type f -o -type l \) -print0
+  ) | tr '\0' '\036' | LC_ALL=C awk -v RS='\036' -v tracked="$tracked" '
+    BEGIN { while ((getline line < tracked) > 0) known[line] = 1 }
+    { path = substr($0, 3); if (!(path in known)) printf "I%s\036", path }
+  ' | tr '\036' '\0'
+  rm -f "$tracked"
+}
+
+cmd_clone() {
+  local url="$1"
+  local path="$2"
+  jj git clone --quiet "$url" "$path" >&2
+}
+
+commit_exists() {
+  [[ -n "$(jj_read "$1" log --no-graph -r "present($2)" -T commit_id 2>/dev/null)" ]]
+}
+
+cmd_restore() {
+  local path="$1"
+  local url="$2"
+  local manifest="$3"
+  [[ "$(head -n 1 "$manifest")" == "$MANIFEST_HEADER" ]] || die "$manifest is not a manifest of this adapter"
+  local remote root
+  remote="$(remote_name "$path" "$url")"
+  jj --repository "$path" git fetch --quiet --remote "$remote" >&2 || die "cannot fetch from $url"
+  root="$(cd "$path" && pwd -P)"
+
+  local kind first second third extra
+  while IFS=$'\t' read -r kind first second third extra; do
+    case "$kind" in
+      track) [[ -n "$first" && -z "$second" ]] || die "invalid manifest line: $kind" ;;
+      workspace) [[ -n "$third" && -z "$extra" ]] || die "invalid manifest line: $kind $first" ;;
+      *) die "unknown manifest field: $kind" ;;
+    esac
+    if [[ "$kind" == track ]]; then
+      jj --repository "$path" bookmark track "$first@$remote" >/dev/null 2>&1 \
+        || log "Warning: cannot track bookmark $first@$remote"
+    fi
+  done < <(tail -n +2 "$manifest")
+
+  while IFS=$'\t' read -r kind first second third; do
+    [[ "$kind" == workspace ]] || continue
+    local name="$first" target="$root/$second" parents="$third"
+    [[ "$second" != . ]] || target="$root"
+    local parent missing=false revisions=()
+    for parent in ${parents//,/ }; do
+      commit_exists "$path" "$parent" || missing=true
+      revisions+=("$parent")
+    done
+    if [[ "$missing" == true ]]; then
+      log "Warning: the parents of workspace $name are not on the remote: the workspace stays unchanged"
+      continue
+    fi
+    local existing="" existing_parents="" record_name record_root record_parents
+    if [[ -d "$target" ]]; then
+      local target_real
+      target_real="$(cd "$target" && pwd -P)"
+      while IFS=$'\t' read -r record_name record_root record_parents; do
+        if [[ -d "$record_root" && "$(cd "$record_root" && pwd -P)" == "$target_real" ]]; then
+          existing="$record_name"
+          existing_parents="$record_parents"
+        fi
+      done < <(workspace_records "$path")
+    fi
+    if [[ -z "$existing" ]]; then
+      if workspace_records "$path" | cut -f1 | grep -qxF "$name"; then
+        jj --repository "$path" workspace forget "$name" >/dev/null
+      fi
+      local revision_args=() revision
+      for revision in "${revisions[@]}"; do
+        revision_args+=(--revision "$revision")
+      done
+      jj --repository "$path" workspace add --quiet --name "$name" "${revision_args[@]}" "$target" >&2
+      printf '%s\0' "$(cd "$target" && pwd -P)"
+    elif [[ "$existing_parents" != "$parents" ]]; then
+      (
+        cd "$target"
+        jj workspace update-stale >/dev/null 2>&1 || true
+        jj new --quiet "${revisions[@]}" >&2
+      )
+      printf '%s\0' "$(cd "$target" && pwd -P)"
+    fi
+  done < <(tail -n +2 "$manifest")
+}
+
+[[ $# -ge 1 ]] || { usage >&2; exit 1; }
+subcommand="$1"
+shift
+case "$subcommand" in
+  -h|--help) usage; exit 0 ;;
+  detect|remotes|workspaces|files) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
+  check|manifest|clone) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
+  restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
+esac
+"cmd_$subcommand" "$@"

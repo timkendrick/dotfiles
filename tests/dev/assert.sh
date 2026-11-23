@@ -47,3 +47,4 @@ assert_not_contains() {
 show_records() {
   tr "$RS$US" '\n|'
 }
+TAB_CHAR=$'\t'
