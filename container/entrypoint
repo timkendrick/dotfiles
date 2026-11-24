@@ -24,7 +24,8 @@ usage() {
 Usage: $command_name [--setup-only]
 
 Start the dev container:
-  - Register the dotfiles configuration in the home directory (scripts/install --config --force)
+  - Register the dotfiles configuration in the home directory (scripts/install --config --force),
+    with the env vars of the mounted env secrets in DOTFILES_ENV_MOUNT_DIR
   - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
   - Register the SSH key in $SSH_IDENTITY_SOURCE (if present) for outbound SSH connections
   - Write the marker file $SETUP_MARKER
@@ -43,6 +44,20 @@ EOF
 
 log() {
   echo "[$(basename "$0")] $*" >&2
+}
+
+# Export one env var per file of the mounted env secrets, as the shell does
+load_env_dirs() {
+  local dir file name
+  [[ -n "${DOTFILES_ENV_MOUNT_DIR:-}" && -d "$DOTFILES_ENV_MOUNT_DIR" ]] || return 0
+  for dir in "$DOTFILES_ENV_MOUNT_DIR"/*/; do
+    for file in "$dir"*; do
+      [[ -f "$file" ]] || continue
+      name="${file##*/}"
+      [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+      export "$name=$(cat "$file")"
+    done
+  done
 }
 
 register_buildx_builder() {
@@ -132,7 +147,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-"$DOTFILES_PATH/scripts/install" --config --force
+# Load the env secrets in a subshell, so that the SSH server config does not contain their values
+(load_env_dirs; "$DOTFILES_PATH/scripts/install" --config --force)
 register_buildx_builder
 register_ssh_identity
 touch "$SETUP_MARKER"
