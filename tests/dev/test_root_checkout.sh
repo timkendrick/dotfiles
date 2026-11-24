@@ -23,7 +23,7 @@ test_root_clone_git_into_non_empty_root() {
   setup_vcs
   seed_remote
   make_project_root
-  endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url" 2>/dev/null
+  endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url" '{}' 2>/dev/null
   assert_eq a "$(cat root/a)"
   assert_eq store "$(cat root/.pnpm-store/x)"
   assert_eq "$(cd root && pwd -P)" "$(git -C root rev-parse --show-toplevel)"
@@ -35,7 +35,7 @@ test_root_clone_jj_into_non_empty_root() {
   seed_remote
   make_project_root
   echo '/.pnpm-store/' >exclude
-  endpoint_exec "$root_endpoint" clone "$PWD/root" . jj "$remote_url" 2>/dev/null
+  endpoint_exec "$root_endpoint" clone "$PWD/root" . jj "$remote_url" '{}' 2>/dev/null
   cat exclude >>root/.git/info/exclude
   assert_eq a "$(cat root/a)"
   assert_status 0 adapter jj detect root
@@ -47,7 +47,7 @@ test_root_clone_refuses_clashes() {
   seed_remote
   make_project_root
   echo mine >root/a
-  assert_status 1 endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url"
+  assert_status 1 endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url" '{}'
   assert_eq mine "$(cat root/a)"
   assert_eq "" "$(ls -A root | grep -v -e '^a$' -e '^.pnpm-store$')" "the clone left files behind"
 }
@@ -60,7 +60,7 @@ test_root_restore_clones_into_non_empty_root() {
   make_project_root
   local changed
   changed="$(printf ".%s%s%s" "$US" "$(cat manifest)" "$RS" \
-    | endpoint_exec --stdin "$root_endpoint" restore "$PWD/root" . git "$remote_url" 2>/dev/null | show_records)"
+    | endpoint_exec --stdin "$root_endpoint" restore "$PWD/root" . git "$remote_url" '{}' 2>/dev/null | show_records)"
   assert_contains "$changed" "."
   assert_eq a "$(cat root/a)"
 }
@@ -69,7 +69,7 @@ test_root_remove_git_with_nested_worktree() {
   setup_vcs
   seed_remote
   make_project_root
-  endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url" 2>/dev/null
+  endpoint_exec "$root_endpoint" clone "$PWD/root" . git "$remote_url" '{}' 2>/dev/null
   printf '/.pnpm-store/\n/feat/\n' >>root/.git/info/exclude
   git -C root worktree add --quiet --detach feat
   echo untracked >root/notes.md
@@ -82,7 +82,7 @@ test_root_remove_jj_with_nested_workspace() {
   setup_vcs
   seed_remote
   make_project_root
-  endpoint_exec "$root_endpoint" clone "$PWD/root" . jj "$remote_url" 2>/dev/null
+  endpoint_exec "$root_endpoint" clone "$PWD/root" . jj "$remote_url" '{}' 2>/dev/null
   printf '/.pnpm-store/\n/feat/\n' >>root/.git/info/exclude
   (cd root && jj workspace add --quiet feat) 2>/dev/null
   echo ignored >root/.pnpm-store/y
@@ -99,7 +99,7 @@ test_root_checkout_rules_apply_everywhere() {
   local side
   for side in left right; do
     mkdir -p "$side"
-    endpoint_exec "$(local_endpoint "$PWD/$side")" clone "$PWD/$side" . git "$remote_url" 2>/dev/null
+    endpoint_exec "$(local_endpoint "$PWD/$side")" clone "$PWD/$side" . git "$remote_url" '{}' 2>/dev/null
     printf '.env\n/feat/\n' >>"$side/.git/info/exclude"
     git -C "$side" worktree add --quiet --detach feat
   done

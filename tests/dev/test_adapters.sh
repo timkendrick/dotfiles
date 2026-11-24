@@ -89,16 +89,16 @@ test_adapter_git_manifest_and_restore() {
   assert_eq "dev-vcs-manifest git 1" "$(head -n 1 manifest)"
   assert_contains "$(cat manifest)" "worktree${TAB_CHAR}../source-wt${TAB_CHAR}-"
 
-  adapter git clone "$remote_url" dst/target
+  adapter git clone "$remote_url" dst/target '{}'
   local changed
-  changed="$(nul_lines adapter git restore dst/target "$remote_url" manifest)"
+  changed="$(nul_lines adapter git restore dst/target "$remote_url" manifest '{}')"
   assert_contains "$changed" "/target"
   assert_contains "$changed" "/dst/source-wt"
   assert_eq feat "$(git -C dst/target symbolic-ref --short HEAD)"
   assert_eq "$(git -C src/source rev-parse feat)" "$(git -C dst/target rev-parse HEAD)"
   assert_eq "$(git -C src/source rev-parse main)" "$(git -C dst/source-wt rev-parse HEAD)"
   assert_eq "origin/main" "$(git -C dst/target rev-parse --abbrev-ref "other@{upstream}")"
-  assert_eq "" "$(nul_lines adapter git restore dst/target "$remote_url" manifest)" "a second restore changes nothing"
+  assert_eq "" "$(nul_lines adapter git restore dst/target "$remote_url" manifest '{}')" "a second restore changes nothing"
   assert_eq "$(nul_lines adapter git workspaces src/source | sed 's#.*/##' | sort)" "source
 source-wt"
 }
@@ -146,16 +146,16 @@ test_adapter_jj_manifest_and_restore() {
   assert_contains "$(cat manifest)" "workspace${TAB_CHAR}second${TAB_CHAR}../source-second"
   assert_contains "$(cat manifest)" "track${TAB_CHAR}feat"
 
-  adapter jj clone "$remote_url" dst/target 2>/dev/null
+  adapter jj clone "$remote_url" dst/target '{}' 2>/dev/null
   local changed
-  changed="$(nul_lines adapter jj restore dst/target "$remote_url" manifest)"
+  changed="$(nul_lines adapter jj restore dst/target "$remote_url" manifest '{}')"
   assert_contains "$changed" "/dst/source-second"
   assert_eq "$(jj -R src/source --ignore-working-copy log --no-graph -r 'default@-' -T commit_id)" \
     "$(jj -R dst/target --ignore-working-copy log --no-graph -r 'default@-' -T commit_id)"
   assert_eq "$(jj -R src/source --ignore-working-copy log --no-graph -r 'second@-' -T commit_id)" \
     "$(jj -R dst/target --ignore-working-copy log --no-graph -r 'second@-' -T commit_id)"
   assert_contains "$(jj -R dst/target --ignore-working-copy bookmark list -T 'name ++ "\n"')" feat
-  assert_eq "" "$(nul_lines adapter jj restore dst/target "$remote_url" manifest)" "a second restore changes nothing"
+  assert_eq "" "$(nul_lines adapter jj restore dst/target "$remote_url" manifest '{}')" "a second restore changes nothing"
 }
 
 test_adapter_jj_files() {

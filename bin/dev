@@ -104,8 +104,12 @@ Project commands:
       list <project>           Print the fingerprint, the type and the comment of each key
   project hook <hook> <project> [<workspace>...]
                              Run a hook (sync) in all workspaces, or in the listed workspaces
-  project checkout add <project> <path> --vcs <vcs> --url <url> [--overwrite]
+  project checkout add <project> <path> --vcs <vcs> --url <url> [--options <json>] [--overwrite]
+      --options <json>         Options object of the VCS adapter, stored as checkouts[].options.
+                               The jj adapter accepts {"track": [<bookmark pattern>...]}.
   project checkout adopt <project> <path> [--vcs <vcs>] [--url <url>]
+                             Add an existing repository as a checkout. The VCS adapter reads the
+                             options from the repository config.
   project checkout remove <project> <path> [--keep-files]
   project checkout list <project>
   project status <project> [--side <side>]
@@ -214,6 +218,7 @@ opt_files=false
 opt_keep_files=false
 opt_vcs=""
 opt_url=""
+opt_options=""
 opt_from=""
 opt_to=""
 opt_left=""
@@ -243,7 +248,7 @@ command_options() {
     "project start") echo "--ssh-port --node --registry-port" ;;
     "project port-forward") echo "--address" ;;
     "project logs") echo "--container --follow" ;;
-    "project checkout add") echo "--vcs --url --overwrite" ;;
+    "project checkout add") echo "--vcs --url --options --overwrite" ;;
     "project checkout adopt") echo "--vcs --url" ;;
     "project checkout remove") echo "--keep-files" ;;
     "project status") echo "--side" ;;
@@ -281,7 +286,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
@@ -299,6 +304,7 @@ while [[ $# -gt 0 ]]; do
         --template) opt_template="$2" ;;
         --vcs) opt_vcs="$2" ;;
         --url) opt_url="$2" ;;
+        --options) opt_options="$2" ;;
         --from) opt_from="$2" ;;
         --to) opt_to="$2" ;;
         --left) opt_left="$2" ;;

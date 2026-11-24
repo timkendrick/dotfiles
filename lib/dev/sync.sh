@@ -307,7 +307,7 @@ restore_checkouts() {
   local manifests="$3"
   local changed="$4"
   local restored="$work_dir/restored"
-  call_with_lines endpoint_exec --stdin "$endpoint" restore "$(endpoint_root "$endpoint")" -- checkout_url_args "$definition" \
+  call_with_lines endpoint_exec --stdin "$endpoint" restore "$(endpoint_root "$endpoint")" -- checkout_restore_args "$definition" \
     <"$manifests" >"$restored" || die "cannot restore the checkouts on $(endpoint_label "$endpoint")"
   : >"$changed"
   endpoint_workspaces "$endpoint" "$definition" >"$work_dir/restored-workspaces"

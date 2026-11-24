@@ -19,10 +19,15 @@ Subcommands:
   manifest <path> <url>            Print the worktrees and the local branches, for restore
   files <path>                     Print the files of a worktree as NUL-terminated entries:
                                    "T<path>" for tracked files, "I<path>" for ignored files
-  clone <url> <path>               Clone the repository
-  restore <path> <url> <manifest>  Fetch, recreate missing worktrees, and move each worktree and
+  clone <url> <path> <options>     Clone the repository
+  restore <path> <url> <manifest> <options>
+                                   Fetch, recreate missing worktrees, and move each worktree and
                                    branch to its recorded commit. Print the paths of the changed
                                    worktrees, NUL-separated.
+  options <path> <url>             Print the options that the repository config implies, as JSON
+  validate-options <options>       Print the errors of an options object, one per line
+
+The options object (JSON) has no fields.
 
 Options:
   -h, --help                       Show this help message and exit
@@ -190,6 +195,15 @@ cmd_clone() {
   git clone --quiet "$url" "$path" >&2
 }
 
+cmd_options() {
+  echo '{}'
+}
+
+cmd_validate_options() {
+  jq --raw-output 'if type != "object" then "expected a mapping" else keys[] | "unknown field: \(.)" end' <<<"$1" 2>/dev/null \
+    || echo "expected a JSON object"
+}
+
 commit_exists() {
   git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null
 }
@@ -288,9 +302,10 @@ subcommand="$1"
 shift
 case "$subcommand" in
   -h|--help) usage; exit 0 ;;
-  detect|remotes|workspaces|files) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
-  check|manifest|clone) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
-  restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  detect|remotes|workspaces|files|validate-options) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
+  check|manifest|options) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
+  clone) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  restore) [[ $# -eq 4 ]] || { usage >&2; exit 1; } ;;
   *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
 esac
-"cmd_$subcommand" "$@"
+"cmd_${subcommand//-/_}" "$@"

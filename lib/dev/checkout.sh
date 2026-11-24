@@ -11,6 +11,12 @@ checkout_url_args() {
   jq --raw-output '.checkouts // [] | .[] | .path, .vcs, .url' <<<"$1"
 }
 
+# Print the arguments "<path> <vcs> <url> <options>" of each checkout of a project definition, one per
+# line. <options> is the JSON options object of the adapter.
+checkout_restore_args() {
+  jq --raw-output '.checkouts // [] | .[] | .path, .vcs, .url, (.options // {} | tojson)' <<<"$1"
+}
+
 # Print the sync hook of a checkout of a project definition
 checkout_hook() {
   jq --raw-output --arg path "$2" '.checkouts // [] | .[] | select(.path == $path) | .hooks.sync // empty' <<<"$1"
@@ -72,9 +78,19 @@ run_sync_hooks() {
 }
 
 # Print the project.yaml of a project with a changed checkout list
-# Usage: edit_checkouts <project-yaml> <yq-expression>, with P, V and U in the environment
+# Usage: edit_checkouts <project-yaml> <yq-expression>, with P, V, U and O in the environment
 edit_checkouts() {
   yq "$2" <<<"$1"
+}
+
+# Print the project.yaml of a project with an added checkout. An empty options object is omitted.
+# Usage: add_checkout <project-yaml> <path> <vcs> <url> <options>
+add_checkout() {
+  local checkout='{"path": strenv(P), "vcs": strenv(V), "url": strenv(U)}'
+  if [[ "$(jq 'length' <<<"$5")" -gt 0 ]]; then
+    checkout+=' + (strenv(O) | from_json | {"options": .} | ... style="")'
+  fi
+  P="$2" V="$3" U="$4" O="$5" edit_checkouts "$1" ".checkouts = ((.checkouts // []) + [$checkout])"
 }
 
 require_no_checkout() {
@@ -106,11 +122,13 @@ cmd_checkout_add() {
   local path="$2"
   require_project "$name"
   [[ -n "$opt_vcs" && -n "$opt_url" ]] || die "checkout add requires --vcs and --url"
+  local options="${opt_options:-"{}"}"
+  [[ "$(jq --raw-output 'type' <<<"$options" 2>/dev/null)" == object ]] || die "--options: expected a JSON object"
+  options="$(jq --compact-output . <<<"$options")"
   local definition project_yaml
   definition="$(project_definition "$name")"
   require_no_checkout "$definition" "$path"
-  project_yaml="$(P="$path" V="$opt_vcs" U="$opt_url" edit_checkouts "$(project_config_key "$name" project.yaml)" \
-    '.checkouts = ((.checkouts // []) + [{"path": strenv(P), "vcs": strenv(V), "url": strenv(U)}])')"
+  project_yaml="$(add_checkout "$(project_config_key "$name" project.yaml)" "$path" "$opt_vcs" "$opt_url" "$options")"
   local errors
   errors="$(project_yaml_errors "$project_yaml")"
   [[ -z "$errors" ]] || die "invalid checkout: $(printf '%s' "$errors" | tr '\n' ' ')"
@@ -132,7 +150,7 @@ cmd_checkout_add() {
     fi
   fi
   log "Cloning $opt_url into $path"
-  endpoint_exec "$endpoint" clone "$root" "$path" "$opt_vcs" "$opt_url" || die "cannot clone $opt_url into $path"
+  endpoint_exec "$endpoint" clone "$root" "$path" "$opt_vcs" "$opt_url" "$options" || die "cannot clone $opt_url into $path"
   store_project_yaml "$name" "$project_yaml"
   log "Added checkout $path to $name"
 
@@ -181,9 +199,12 @@ cmd_checkout_adopt() {
     esac
   fi
 
-  store_project_yaml "$name" "$(P="$path" V="$vcs" U="$url" edit_checkouts "$(project_config_key "$name" project.yaml)" \
-    '.checkouts = ((.checkouts // []) + [{"path": strenv(P), "vcs": strenv(V), "url": strenv(U)}])')"
+  local options
+  options="$(endpoint_exec "$endpoint" adapter "$vcs" options "$root/$path" "$url")" \
+    || die "cannot read the options of $path"
+  store_project_yaml "$name" "$(add_checkout "$(project_config_key "$name" project.yaml)" "$path" "$vcs" "$url" "$options")"
   log "Adopted $path as a $vcs checkout of $name with the remote $url"
+  [[ "$(jq 'length' <<<"$options")" -eq 0 ]] || log "Options from the repository config: $options"
 }
 
 cmd_checkout_remove() {

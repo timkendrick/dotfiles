@@ -19,11 +19,21 @@ Subcommands:
   manifest <path> <url>            Print the workspaces and the tracked bookmarks, for restore
   files <path>                     Print the files of a workspace as NUL-terminated entries:
                                    "T<path>" for tracked files, "I<path>" for ignored files
-  clone <url> <path>               Clone the repository
-  restore <path> <url> <manifest>  Fetch, track the recorded bookmarks, recreate missing workspaces,
-                                   and start a new working-copy commit on the recorded parents of
-                                   each workspace. Print the paths of the changed workspaces,
-                                   NUL-separated.
+  clone <url> <path> <options>     Clone the repository, and apply the tracking options
+  restore <path> <url> <manifest> <options>
+                                   Fetch, apply the tracking options, track the recorded bookmarks,
+                                   recreate missing workspaces, and start a new working-copy commit
+                                   on the recorded parents of each workspace. Print the paths of
+                                   the changed workspaces, NUL-separated.
+  options <path> <url>             Print the options that the repository config implies, as JSON
+  validate-options <options>       Print the errors of an options object, one per line
+
+Options object (JSON):
+  track                            List of bookmark name patterns (jj string patterns, e.g. "main"
+                                   or "glob:task/*"). clone and restore track the matching bookmarks
+                                   of the remote, and set the repository config
+                                   remotes.<remote>.auto-track-bookmarks to the patterns, so that
+                                   jj also tracks matching bookmarks that a later fetch creates.
 
 Options:
   -h, --help                       Show this help message and exit
@@ -79,6 +89,32 @@ remote_name() {
     fi
   done < <(jj_read "$path" git remote list)
   die "$path has no remote with the URL $url"
+}
+
+# Print a string as a TOML basic string
+toml_string() {
+  jq --null-input --arg value "$1" '$value'
+}
+
+# Print the config key of the bookmark tracking patterns of a remote
+auto_track_key() {
+  echo "remotes.$(toml_string "$1").auto-track-bookmarks"
+}
+
+# Track the remote bookmarks that match the "track" patterns of an options object, and store the
+# patterns in the repository config. Log a warning if jj rejects the patterns.
+apply_track() {
+  local path="$1"
+  local remote="$2"
+  local options="$3"
+  local expression
+  expression="$(jq --raw-output '.track // [] | map("(\(.))") | join(" | ")' <<<"$options")"
+  [[ -n "$expression" ]] || return 0
+  if ! jj --repository "$path" bookmark track "$expression" --remote "exact:$remote" >/dev/null 2>&1; then
+    log "Warning: cannot track the bookmarks of $remote that match: $expression"
+    return 0
+  fi
+  jj --repository "$path" config set --repo "$(auto_track_key "$remote")" "$(toml_string "$expression")"
 }
 
 # Print the workspaces as lines of "<name> TAB <root> TAB <comma-separated parent commits of @>"
@@ -208,7 +244,30 @@ cmd_files() {
 cmd_clone() {
   local url="$1"
   local path="$2"
+  local options="$3"
   jj git clone --quiet "$url" "$path" >&2
+  apply_track "$path" "$(remote_name "$path" "$url")" "$options"
+}
+
+cmd_options() {
+  local path="$1"
+  local url="$2"
+  local remote patterns
+  remote="$(remote_name "$path" "$url")"
+  patterns="$(jj_read "$path" config list --repo -T 'value.as_string()' "$(auto_track_key "$remote")" 2>/dev/null)" \
+    || die "cannot read the config $(auto_track_key "$remote")"
+  jq --null-input --compact-output --arg patterns "$patterns" 'if $patterns == "" then {} else {track: [$patterns]} end'
+}
+
+cmd_validate_options() {
+  jq --raw-output '
+    if type != "object" then "expected a mapping"
+    else
+      (keys[] | select(. != "track") | "unknown field: \(.)"),
+      (if has("track") and ((.track | type) != "array" or (.track | any(type != "string" or . == "")))
+       then "track: expected a list of non-empty strings" else empty end)
+    end
+  ' <<<"$1" 2>/dev/null || echo "expected a JSON object"
 }
 
 commit_exists() {
@@ -219,10 +278,12 @@ cmd_restore() {
   local path="$1"
   local url="$2"
   local manifest="$3"
+  local options="$4"
   [[ "$(head -n 1 "$manifest")" == "$MANIFEST_HEADER" ]] || die "$manifest is not a manifest of this adapter"
   local remote root
   remote="$(remote_name "$path" "$url")"
   jj --repository "$path" git fetch --quiet --remote "$remote" >&2 || die "cannot fetch from $url"
+  apply_track "$path" "$remote" "$options"
   root="$(cd "$path" && pwd -P)"
 
   local kind first second third extra
@@ -288,9 +349,10 @@ subcommand="$1"
 shift
 case "$subcommand" in
   -h|--help) usage; exit 0 ;;
-  detect|remotes|workspaces|files) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
-  check|manifest|clone) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
-  restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  detect|remotes|workspaces|files|validate-options) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
+  check|manifest|options) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
+  clone) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  restore) [[ $# -eq 4 ]] || { usage >&2; exit 1; } ;;
   *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
 esac
-"cmd_$subcommand" "$@"
+"cmd_${subcommand//-/_}" "$@"

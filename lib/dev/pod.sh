@@ -23,8 +23,9 @@ Commands:
   detect <root> <path>          Print the names of the adapters that detect <path>, one per line
   path-state <root> <path>      Print "missing", "empty" or "nonempty"
   remove <root> <path>          Delete <path> and everything below it
-  clone <root> <path> <vcs> <url>
+  clone <root> <path> <vcs> <url> <options>
                                 Clone a checkout. A checkout at "." can go into a non-empty root.
+                                <options> is the JSON options object of the adapter.
   remove-root-checkout <root> <vcs>
                                 Delete the tracked files and the VCS data of each workspace of the
                                 checkout at ".", and the directories that become empty
@@ -37,7 +38,7 @@ Commands:
                                 finding of each existing checkout
   manifests <root> [<checkout> <vcs> <url>]...
                                 Print "<checkout> US <manifest> RS" for each existing checkout
-  restore <root> [<checkout> <vcs> <url>]...
+  restore <root> [<checkout> <vcs> <url> <options>]...
                                 Read "<checkout> US <manifest> RS" records on stdin. Clone missing
                                 checkouts, and restore each checkout from its manifest. Print the
                                 changed workspaces as "<workspace> RS".
@@ -124,16 +125,17 @@ cmd_clone() {
   local path="$2"
   local vcs="$3"
   local url="$4"
+  local options="$5"
   if [[ "$path" != . ]]; then
     mkdir -p "$(dirname "$root/$path")"
     rmdir "$root/$path" 2>/dev/null || true
-    adapter "$vcs" clone "$url" "$root/$path"
+    adapter "$vcs" clone "$url" "$root/$path" "$options"
     return
   fi
   mkdir -p "$root"
   local temporary
   temporary="$(mktemp -d "$root/.dev-clone-XXXXXX")"
-  if ! adapter "$vcs" clone "$url" "$temporary"; then
+  if ! adapter "$vcs" clone "$url" "$temporary" "$options"; then
     rm -rf "$temporary"
     die "cannot clone $url"
   fi
@@ -257,7 +259,7 @@ cmd_manifests() {
 cmd_restore() {
   local root="$1"
   shift
-  [[ $(($# % 3)) -eq 0 ]] || die "invalid checkout arguments"
+  [[ $(($# % 4)) -eq 0 ]] || die "invalid checkout arguments"
   local manifests
   manifests="$(mktemp -d)"
   local record checkout manifest
@@ -271,14 +273,14 @@ cmd_restore() {
   mkdir -p "$root"
   real_root="$(real_dir "$root")"
   while [[ $# -gt 0 ]]; do
-    local path="$1" vcs="$2" url="$3"
-    shift 3
+    local path="$1" vcs="$2" url="$3" options="$4"
+    shift 4
     [[ -f "$manifests/$path/manifest" ]] || continue
     if ! is_repository "$vcs" "$root/$path"; then
       [[ "$path" == . || "$(cmd_path_state "$root" "$path")" != nonempty ]] \
         || die "$path is not empty and is not a $vcs repository"
       log "Cloning $path"
-      cmd_clone "$root" "$path" "$vcs" "$url"
+      cmd_clone "$root" "$path" "$vcs" "$url" "$options"
       printf '%s%s' "$path" "$RS"
     fi
     log "Restoring $path"
@@ -289,7 +291,7 @@ cmd_restore() {
       elif [[ "$workspace" == "$real_root"/* ]]; then
         printf '%s%s' "${workspace#"$real_root"/}" "$RS"
       fi
-    done < <(adapter "$vcs" restore "$root/$path" "$url" "$manifests/$path/manifest")
+    done < <(adapter "$vcs" restore "$root/$path" "$url" "$manifests/$path/manifest" "$options")
   done
   rm -rf "$manifests"
 }

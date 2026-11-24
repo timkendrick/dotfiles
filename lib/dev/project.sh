@@ -89,8 +89,9 @@ project_yaml_errors() {
     echo "invalid YAML: $(printf '%s' "$json" | tr '\n' ' ')"
     return
   fi
-  jq --raw-output \
-    --argjson adapters "$(executable_names "$ADAPTERS_PATH" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')" \
+  local adapters
+  adapters="$(executable_names "$ADAPTERS_PATH" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')"
+  jq --raw-output --argjson adapters "$adapters" \
     '
     def check_hooks(where):
       if type != "object" then ["\(where): expected a mapping"]
@@ -130,7 +131,7 @@ project_yaml_errors() {
               .key as $index | .value as $checkout | "checkouts[\($index)]" as $where
               | if ($checkout | type) != "object" then ["\($where): expected a mapping"]
                 else
-                  [$checkout | keys[] | select(IN("path", "vcs", "url", "hooks") | not) | "\($where): unknown field: \(.)"]
+                  [$checkout | keys[] | select(IN("path", "vcs", "url", "hooks", "options") | not) | "\($where): unknown field: \(.)"]
                   + [("path", "vcs", "url") as $field | select($checkout | has($field) | not) | "\($where): missing field: \($field)"]
                   + (if $checkout | has("path") then $checkout.path | check_path("\($where).path") else [] end)
                   + (if ($checkout | has("vcs")) and (($checkout.vcs | type) != "string" or ($adapters | index($checkout.vcs) | not))
@@ -138,6 +139,8 @@ project_yaml_errors() {
                   + (if ($checkout | has("url")) and (($checkout.url | type) != "string" or $checkout.url == "")
                      then ["\($where).url: expected a non-empty string"] else [] end)
                   + (if $checkout | has("hooks") then $checkout.hooks | check_hooks("\($where).hooks") else [] end)
+                  + (if ($checkout | has("options")) and ($checkout.options | type) != "object"
+                     then ["\($where).options: expected a mapping"] else [] end)
                 end
             ) | add // [])
             + ([.checkouts[] | objects | .path | strings] as $paths
@@ -155,6 +158,16 @@ project_yaml_errors() {
     end
     | .[]
     ' <<<"$json"
+  local index vcs options
+  while IFS=$'\t' read -r index vcs options; do
+    "$ADAPTERS_PATH/$vcs" validate-options "$options" | sed "s/^/checkouts[$index].options: /"
+  done < <(jq --raw-output --argjson adapters "$adapters" '
+    if type == "object" and (.checkouts | type) == "array" then
+      .checkouts | to_entries[]
+      | select((.value | type) == "object" and (.value.options | type) == "object" and (.value.vcs as $vcs | $adapters | index($vcs)) != null)
+      | [.key, .value.vcs, (.value.options | tojson)] | join("\t")
+    else empty end
+  ' <<<"$json")
 }
 
 # Print the errors of a files rule list, one per line
