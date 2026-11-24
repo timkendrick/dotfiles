@@ -169,3 +169,82 @@ T.gitignore
 Iignored" "$(nul_lines adapter jj files repo | sort -r)"
   assert_status 0 adapter jj detect repo
 }
+
+# Push one commit to the remote under each of the given branch names
+push_branches() {
+  [[ -d seed ]] || { git clone --quiet "$remote_url" seed 2>/dev/null && commit_file seed a; }
+  local branch
+  for branch in "$@"; do
+    git -C seed push --quiet origin "HEAD:refs/heads/$branch" 2>/dev/null
+  done
+}
+
+# Print the names of the tracked bookmarks of the remote "origin", sorted
+tracked_bookmarks() {
+  jj -R "$1" --ignore-working-copy bookmark list --all-remotes -T 'name ++ "\t" ++ remote ++ "\t" ++ tracked ++ "\n"' \
+    | awk -F'\t' '$2 == "origin" && $3 == "true" { print $1 }' | LC_ALL=C sort
+}
+
+test_adapter_jj_clone_tracks_bookmarks() {
+  setup_vcs
+  push_branches main next task/a other
+  adapter jj clone "$remote_url" repo '{"track":["next","glob:task/*"]}' 2>/dev/null
+  assert_eq "main
+next
+task/a" "$(tracked_bookmarks repo)"
+  assert_eq "(next) | (glob:task/*)" "$(jj -R repo config get remotes.origin.auto-track-bookmarks)"
+
+  push_branches task/b zzz
+  jj -R repo git fetch --quiet 2>/dev/null
+  assert_eq "main
+next
+task/a
+task/b" "$(tracked_bookmarks repo)" "a later fetch tracks the new matching bookmarks"
+}
+
+test_adapter_jj_restore_tracks_bookmarks() {
+  setup_vcs
+  push_branches main next other
+  adapter jj clone "$remote_url" repo '{}' 2>/dev/null
+  assert_eq main "$(tracked_bookmarks repo)"
+  assert_status 1 jj -R repo config get remotes.origin.auto-track-bookmarks
+  echo "dev-vcs-manifest jj 1" >manifest
+  adapter jj restore repo "$remote_url" manifest '{"track":["next"]}' >/dev/null 2>&1
+  assert_eq "main
+next" "$(tracked_bookmarks repo)"
+  assert_eq "(next)" "$(jj -R repo config get remotes.origin.auto-track-bookmarks)"
+}
+
+test_adapter_jj_invalid_track_pattern() {
+  setup_vcs
+  push_branches main
+  local output
+  output="$(adapter jj clone "$remote_url" repo '{"track":["regex:("]}' 2>&1)"
+  assert_contains "$output" "Warning: cannot track the bookmarks of origin that match: (regex:()"
+  assert_status 0 adapter jj detect repo
+  assert_status 1 jj -R repo config get remotes.origin.auto-track-bookmarks
+}
+
+test_adapter_options() {
+  setup_vcs
+  push_branches main
+  jj git clone --quiet "$remote_url" repo 2>/dev/null
+  assert_eq "{}" "$(adapter jj options repo "$remote_url")"
+  jj -R repo config set --repo remotes.origin.auto-track-bookmarks '"main | glob:task/*"'
+  assert_eq '{"track":["main | glob:task/*"]}' "$(adapter jj options repo "$remote_url")"
+  git clone --quiet "$remote_url" git-repo 2>/dev/null
+  assert_eq "{}" "$(adapter git options git-repo "$remote_url")"
+}
+
+test_adapter_validate_options() {
+  assert_eq "" "$(adapter jj validate-options '{}')"
+  assert_eq "" "$(adapter jj validate-options '{"track":[]}')"
+  assert_eq "" "$(adapter jj validate-options '{"track":["main","glob:task/*"]}')"
+  assert_eq "unknown field: foo
+track: expected a list of non-empty strings" "$(adapter jj validate-options '{"track":["main",""],"foo":1}')"
+  assert_eq "track: expected a list of non-empty strings" "$(adapter jj validate-options '{"track":"main"}')"
+  assert_eq "expected a mapping" "$(adapter jj validate-options '[]')"
+  assert_eq "expected a JSON object" "$(adapter jj validate-options '{')"
+  assert_eq "" "$(adapter git validate-options '{}')"
+  assert_eq "unknown field: track" "$(adapter git validate-options '{"track":[]}')"
+}

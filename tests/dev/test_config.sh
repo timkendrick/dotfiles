@@ -42,3 +42,29 @@ EOF
   assert_eq 2 "$(cat fake/bin/count)"
   assert_contains "$(cat fake/bin/input-2)" "# dev error: invalid YAML"
 }
+
+test_config_checkout_options_errors() {
+  local errors
+  errors="$(project_yaml_errors $'checkouts:\n  - {path: a, vcs: jj, url: u, options: [x]}\n  - {path: b, vcs: jj, url: u, options: {track: [""], foo: 1}}\n  - {path: c, vcs: git, url: u, options: {track: [main]}}\n  - {path: d, vcs: nope, url: u, options: {track: 1}}\n')"
+  assert_contains "$errors" "checkouts[0].options: expected a mapping"
+  assert_contains "$errors" "checkouts[1].options: unknown field: foo"
+  assert_contains "$errors" "checkouts[1].options: track: expected a list of non-empty strings"
+  assert_contains "$errors" "checkouts[2].options: unknown field: track"
+  assert_not_contains "$errors" "checkouts[3].options"
+  assert_eq "" "$(project_yaml_errors $'checkouts:\n  - path: a\n    vcs: jj\n    url: u\n    options:\n      track:\n        - main\n        - glob:task/*\n')"
+}
+
+test_config_add_checkout() {
+  assert_eq "checkouts:
+  - path: a
+    vcs: jj
+    url: u
+    options:
+      track:
+        - main
+        - glob:task/*" "$(add_checkout "checkouts: []" a jj u '{"track":["main","glob:task/*"]}')"
+  assert_eq "checkouts:
+  - path: a
+    vcs: git
+    url: u" "$(add_checkout "checkouts: []" a git u '{}')"
+}

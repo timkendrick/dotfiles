@@ -121,3 +121,17 @@ $PWD/home/new-file
 $PWD/home/new-link" "$(endpoint_exec "$endpoint" lost-files "$PWD/home" "$PWD/marker" \
     "$PWD/home/projects" "$PWD/home/.local/state/zsh" | LC_ALL=C sort)"
 }
+
+test_pod_clone_and_restore_pass_options() {
+  setup_vcs
+  git clone --quiet "$remote_url" seed 2>/dev/null
+  commit_file seed a
+  git -C seed push --quiet origin HEAD:refs/heads/main HEAD:refs/heads/next HEAD:refs/heads/task/a 2>/dev/null
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  endpoint_exec "$endpoint" clone "$PWD/root" repo jj "$remote_url" '{"track":["next"]}' 2>/dev/null
+  assert_eq "(next)" "$(jj -R root/repo config get remotes.origin.auto-track-bookmarks)"
+  printf "repo%sdev-vcs-manifest jj 1%s" "$US" "$RS" \
+    | endpoint_exec --stdin "$endpoint" restore "$PWD/root" repo jj "$remote_url" '{"track":["glob:task/*"]}' >/dev/null 2>&1
+  assert_eq "(glob:task/*)" "$(jj -R root/repo config get remotes.origin.auto-track-bookmarks)"
+}
