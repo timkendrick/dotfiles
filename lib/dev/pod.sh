@@ -38,6 +38,16 @@ Commands:
                                 finding of each existing checkout
   manifests <root> [<checkout> <vcs> <url>]...
                                 Print "<checkout> US <manifest> RS" for each existing checkout
+  ensure-checkout <root> <path> <vcs> <url> <options>
+                                Clone a checkout if it is missing or empty. Print "<path> RS" if it
+                                was cloned.
+  remote-manifest <root> <checkout> <vcs> <url> <options>
+                                Print "<checkout> US <manifest> RS", with the manifest of the target
+                                branch of the remote
+  check-restore <root> [<checkout> <vcs> <url>]...
+                                Read "<checkout> US <manifest> RS" records on stdin. Print
+                                "<checkout> US <kind> US <severity> US <detail> RS" for each finding
+                                of a restore of each existing checkout from its manifest.
   restore <root> [<checkout> <vcs> <url> <options>]...
                                 Read "<checkout> US <manifest> RS" records on stdin. Clone missing
                                 checkouts, and restore each checkout from its manifest. Print the
@@ -228,16 +238,24 @@ cmd_workspaces() {
   for_checkouts 2 print_workspaces "$@"
 }
 
+# Print the tab-separated findings of an adapter as "<checkout> US <kind> US <severity> US <detail> RS"
+# Usage: print_findings <checkout> <command>...
+print_findings() {
+  local checkout="$1"
+  shift
+  local kind severity detail
+  while IFS=$'\t' read -r kind severity detail; do
+    [[ -n "$kind" ]] || continue
+    printf '%s%s%s%s%s%s%s%s' "$checkout" "$US" "$kind" "$US" "$severity" "$US" "$detail" "$RS"
+  done < <("$@")
+}
+
 print_checks() {
   local root="$1"
   local checkout="$2"
   local vcs="$3"
   local url="$4"
-  local kind severity detail
-  while IFS=$'\t' read -r kind severity detail; do
-    [[ -n "$kind" ]] || continue
-    printf '%s%s%s%s%s%s%s%s' "$checkout" "$US" "$kind" "$US" "$severity" "$US" "$detail" "$RS"
-  done < <(adapter "$vcs" check "$root/$checkout" "$url")
+  print_findings "$checkout" adapter "$vcs" check "$root/$checkout" "$url"
 }
 
 cmd_checks() {
@@ -256,19 +274,67 @@ cmd_manifests() {
   for_checkouts 3 print_manifest "$@"
 }
 
+# Clone a checkout if it is missing or empty, and print "<path> RS" if it was cloned
+cmd_ensure_checkout() {
+  local root="$1"
+  local path="$2"
+  local vcs="$3"
+  local url="$4"
+  local options="$5"
+  is_repository "$vcs" "$root/$path" && return 0
+  [[ "$path" == . || "$(cmd_path_state "$root" "$path")" != nonempty ]] \
+    || die "$path is not empty and is not a $vcs repository"
+  log "Cloning $path"
+  cmd_clone "$root" "$path" "$vcs" "$url" "$options"
+  printf '%s%s' "$path" "$RS"
+}
+
+cmd_remote_manifest() {
+  local root="$1"
+  local checkout="$2"
+  local vcs="$3"
+  local url="$4"
+  local options="$5"
+  local manifest
+  manifest="$(adapter "$vcs" remote-manifest "$root/$checkout" "$url" "$options")"
+  printf '%s%s%s%s' "$checkout" "$US" "$manifest" "$RS"
+}
+
+# Read "<checkout> US <manifest> RS" records on stdin into <dir>/<checkout>/manifest files
+read_manifests() {
+  local dir="$1"
+  local record checkout
+  while IFS= read -r -d "$RS" record; do
+    checkout="${record%%"$US"*}"
+    mkdir -p "$dir/$checkout"
+    printf '%s\n' "${record#*"$US"}" >"$dir/$checkout/manifest"
+  done
+}
+
+cmd_check_restore() {
+  local root="$1"
+  shift
+  [[ $(($# % 3)) -eq 0 ]] || die "invalid checkout arguments"
+  local manifests
+  manifests="$(mktemp -d)"
+  read_manifests "$manifests"
+  while [[ $# -gt 0 ]]; do
+    local checkout="$1" vcs="$2" url="$3"
+    shift 3
+    if [[ -f "$manifests/$checkout/manifest" ]] && is_repository "$vcs" "$root/$checkout"; then
+      print_findings "$checkout" adapter "$vcs" check-restore "$root/$checkout" "$url" "$manifests/$checkout/manifest"
+    fi
+  done
+  rm -rf "$manifests"
+}
+
 cmd_restore() {
   local root="$1"
   shift
   [[ $(($# % 4)) -eq 0 ]] || die "invalid checkout arguments"
   local manifests
   manifests="$(mktemp -d)"
-  local record checkout manifest
-  while IFS= read -r -d "$RS" record; do
-    checkout="${record%%"$US"*}"
-    manifest="${record#*"$US"}"
-    mkdir -p "$manifests/$checkout"
-    printf '%s\n' "$manifest" >"$manifests/$checkout/manifest"
-  done
+  read_manifests "$manifests"
   local real_root
   mkdir -p "$root"
   real_root="$(real_dir "$root")"
@@ -276,13 +342,7 @@ cmd_restore() {
     local path="$1" vcs="$2" url="$3" options="$4"
     shift 4
     [[ -f "$manifests/$path/manifest" ]] || continue
-    if ! is_repository "$vcs" "$root/$path"; then
-      [[ "$path" == . || "$(cmd_path_state "$root" "$path")" != nonempty ]] \
-        || die "$path is not empty and is not a $vcs repository"
-      log "Cloning $path"
-      cmd_clone "$root" "$path" "$vcs" "$url" "$options"
-      printf '%s%s' "$path" "$RS"
-    fi
+    cmd_ensure_checkout "$root" "$path" "$vcs" "$url" "$options"
     log "Restoring $path"
     local workspace
     while IFS= read -r -d '' workspace; do
@@ -491,6 +551,9 @@ case "$command" in
   workspaces) cmd_workspaces "$@" ;;
   checks) cmd_checks "$@" ;;
   manifests) cmd_manifests "$@" ;;
+  ensure-checkout) cmd_ensure_checkout "$@" ;;
+  remote-manifest) cmd_remote_manifest "$@" ;;
+  check-restore) cmd_check_restore "$@" ;;
   restore) cmd_restore "$@" ;;
   run-hooks) cmd_run_hooks "$@" ;;
   scan-state) cmd_scan_state "$@" ;;

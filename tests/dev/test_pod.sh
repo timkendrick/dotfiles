@@ -135,3 +135,35 @@ test_pod_clone_and_restore_pass_options() {
     | endpoint_exec --stdin "$endpoint" restore "$PWD/root" repo jj "$remote_url" '{"track":["glob:task/*"]}' >/dev/null 2>&1
   assert_eq "(glob:task/*)" "$(jj -R root/repo config get remotes.origin.auto-track-bookmarks)"
 }
+
+test_pod_ensure_checkout() {
+  setup_vcs
+  git clone --quiet "$remote_url" seed 2>/dev/null
+  commit_file seed a
+  git -C seed push --quiet origin HEAD:refs/heads/main 2>/dev/null
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  assert_eq "repo" "$(endpoint_exec "$endpoint" ensure-checkout "$PWD/root" repo git "$remote_url" '{}' 2>/dev/null | show_records)"
+  assert_eq a "$(cat root/repo/a)"
+  assert_eq "" "$(endpoint_exec "$endpoint" ensure-checkout "$PWD/root" repo git "$remote_url" '{}' 2>/dev/null)" \
+    "an existing checkout is not cloned again"
+  mkdir root/other
+  echo x >root/other/file
+  assert_status 1 endpoint_exec "$endpoint" ensure-checkout "$PWD/root" other git "$remote_url" '{}'
+}
+
+test_pod_remote_manifest_and_check_restore() {
+  setup_vcs
+  git clone --quiet "$remote_url" seed 2>/dev/null
+  commit_file seed a
+  git -C seed push --quiet origin HEAD:refs/heads/main 2>/dev/null
+  git clone --quiet "$remote_url" root/repo 2>/dev/null
+  git -C root/repo checkout --quiet -b feat
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  endpoint_exec "$endpoint" remote-manifest "$PWD/root" repo git "$remote_url" '{}' >records 2>/dev/null
+  assert_contains "$(show_records <records)" "repo|dev-vcs-manifest git 1"
+  assert_eq "repo|non-fast-forward|warn|worktree . moves from feat to main" \
+    "$(endpoint_exec --stdin "$endpoint" check-restore "$PWD/root" repo git "$remote_url" missing git "$remote_url" <records 2>/dev/null | show_records)"
+  assert_status 1 endpoint_exec "$endpoint" remote-manifest "$PWD/root" repo git "$remote_url" '{"branch":"nope"}'
+}
