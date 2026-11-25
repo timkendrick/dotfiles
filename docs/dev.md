@@ -156,6 +156,8 @@ checkouts:
   - path: grfn
     vcs: jj
     url: git@gitlab.com:example/grfn.git
+    options:
+      track: [main, "glob:task/*"]
     hooks:
       sync: pnpm install
 ```
@@ -165,7 +167,7 @@ Fields:
 - `env`: env vars of the project container. Values must be strings. A leading `~/` becomes the home directory of the container. `${PROJECT_DIR}` becomes the project root, and `${PROJECT_NAME}` becomes the project name. The config keeps these placeholders, so it does not contain the project name. In the example, the project container of `grfn` gets `PI_CODING_AGENT_SESSION_DIR=/Users/<user>/projects/grfn/.pi/agent/sessions`.
 - `secrets`: other Secrets of the namespace. Each key becomes an env var in new shells, as for `dev-env`.
 - `hooks.sync`: the project sync hook.
-- `checkouts`: the VCS repositories of the project. `path` is relative to the project root. `vcs` is `jj` or `git`. `url` identifies the remote.
+- `checkouts`: the VCS repositories of the project. `path` is relative to the project root. `vcs` is `jj` or `git`. `url` identifies the remote. `options` holds the options of the VCS adapter (see [Adapter options](#adapter-options)).
 
 Validation is strict. `dev` rejects unknown fields, missing required fields and wrong types.
 
@@ -211,14 +213,16 @@ dev project delete grfn [--keep-volume]
 A checkout is a VCS repository inside the project root. A checkout has one or more workspaces: jj workspaces or git worktrees. Workspaces can lie outside the checkout path, e.g. in a sibling directory, but they must lie inside the project root to sync.
 
 ```bash
-dev project checkout add grfn grfn --vcs jj --url git@gitlab.com:example/grfn.git
+dev project checkout add grfn grfn --vcs jj --url git@gitlab.com:example/grfn.git [--options '{"track":["main"]}']
 dev project checkout adopt grfn tools          # record an existing repository
+dev project checkout sync grfn --path grfn [--force] [--allow <kind>] [--dry-run]
 dev project checkout remove grfn tools [--keep-files]
 dev project checkout list grfn
 ```
 
-- `add` clones the repository and records it in `project.yaml`. It refuses a non-empty path unless `--overwrite` is given.
-- `adopt` detects the VCS. A colocated jj repository matches both `jj` and `git`, so `adopt` then requires `--vcs`. `--url` must match a remote of the repository. It is optional if the repository has exactly one remote.
+- `add` clones the repository and records it in `project.yaml`. It refuses a non-empty path unless `--overwrite` is given. `--options` sets the adapter options, as a JSON object.
+- `adopt` detects the VCS. A colocated jj repository matches both `jj` and `git`, so `adopt` then requires `--vcs`. `--url` must match a remote of the repository. It is optional if the repository has exactly one remote. The adapter reads the options from the repository config.
+- `sync` makes one checkout match its remote. See [Checkout sync](#checkout-sync).
 - `remove` deletes the config entry and the checkout directory. With `--keep-files`, the files stay and become untracked files of the project.
 
 These commands run in the project container if it runs, and in a helper pod otherwise.
@@ -239,6 +243,31 @@ dev project checkout add dotfiles . --vcs jj --url https://github.com/timkendric
 - Extra workspaces must lie inside the root, so they nest inside the root checkout.
 - `remove` without `--keep-files` deletes, in each workspace of the checkout, the tracked files and the `.git` and `.jj` data, and then the directories that became empty. Untracked and ignored files stay. For jj, "tracked" means jj's view after a snapshot: jj tracks every file that the repository does not ignore, so `remove` also deletes new files that the repository does not ignore.
 
+#### Checkout sync
+
+`dev project checkout sync <project> --path <path>` puts the workspace at the checkout path on the target branch of the remote:
+
+1. Clone the checkout if it is missing or empty.
+2. Fetch from the configured remote, and apply the adapter options.
+3. Check the move of the workspace, and refuse on findings (see below).
+4. Move the workspace. git checks out the target branch at the commit of its remote-tracking branch. jj starts a new empty working-copy commit on the remote bookmark.
+5. Run the sync hooks of the changed workspaces, with `DEV_HOOK_TRIGGER=sync`.
+
+The target branch is the `branch` option of the checkout, or the default branch of the remote. Other workspaces of the checkout stay unchanged.
+
+The sync refuses in these cases:
+
+| Kind | Meaning | Override |
+| --- | --- | --- |
+| `non-fast-forward` | The workspace is on another branch, or the target is not a descendant of its commit, e.g. after a force-push | `--force` |
+| `dirty` | The workspace has uncommitted changes, or jj has a non-empty working-copy commit | `--allow dirty` |
+| `conflicts` | The workspace has conflicts | `--allow conflicts` |
+| `unpushed` | git: the move makes commits unreachable that no remote ref reaches | `--allow unpushed` |
+
+A jj move does not lose commits: a non-empty working-copy commit stays as a separate head. `--dry-run` prints the target and the findings, and changes nothing.
+
+The sync uses the configured URL. If the repository has no remote with that URL, or is not a repository of the configured VCS, the sync refuses. After `dev project edit`, dev prints the checkouts that need a sync, and the commands for checkouts with a new URL or VCS.
+
 ### VCS adapters
 
 Each checkout uses the VCS adapter that its `vcs` field names. An adapter is an executable in `config/dev/vcs-adapters/`. The project containers and helper pods run the adapters of the image. There are two adapters: `git`, and `jj` (colocated or not).
@@ -251,8 +280,12 @@ Each checkout uses the VCS adapter that its `vcs` field names. An adapter is an 
 | `workspaces <path>` | Print the workspace paths |
 | `manifest <path> <url>` | Record the workspace state for a restore |
 | `files <path>` | List the tracked files, and the untracked files that the VCS ignores |
-| `clone <url> <path>` | Clone the repository |
-| `restore <path> <url> <manifest-file>` | Fetch, recreate missing workspaces, and move each workspace to its recorded commit. Print the changed workspaces |
+| `clone <url> <path> <options>` | Clone the repository, and apply the options |
+| `remote-manifest <path> <url> <options>` | Fetch, and print a manifest that puts the workspace at the checkout path on the target branch of the remote |
+| `check-restore <path> <url> <manifest-file>` | Fetch, and print the findings of a restore of the manifest |
+| `restore <path> <url> <manifest-file> <options>` | Fetch, apply the options, recreate missing workspaces, and move each workspace to its recorded commit. Print the changed workspaces |
+| `options <path> <url>` | Print the options that the repository config implies |
+| `validate-options <options>` | Print the errors of an options object |
 
 Run an adapter with `--help` for the exact formats. `check` prints one finding per line as `<kind> TAB <severity> TAB <detail>`:
 
@@ -274,7 +307,32 @@ The manifests record:
 - git: each worktree with its branch (or detached commit), and each local branch with its commit and upstream.
 - jj: each workspace with the parents of its working-copy commit, and the bookmarks that track the remote.
 
+`check-restore` prints findings in the format of `check`, but only for the workspaces and branches that the restore moves:
+
+| Kind | Severity | Meaning |
+| --- | --- | --- |
+| `dirty` | `refuse` | A workspace that moves has uncommitted changes |
+| `conflicts` | `refuse` | A workspace that moves has conflicts |
+| `unpushed` | `refuse` | git: the move of a branch or a detached HEAD makes commits unreachable that no remote ref or other branch reaches |
+| `non-fast-forward` | `warn` | A workspace moves to another branch, or to a commit that does not descend from its current commit |
+
 A restore of a jj workspace starts a new empty working-copy commit on the recorded parents. A restore preserves commits, bookmarks, branches and jj change IDs. It loses the jj operation log and the evolution log.
+
+#### Adapter options
+
+`checkouts[].options` is a mapping that dev passes to the adapter as JSON. Each adapter validates its own options when dev stores `project.yaml`.
+
+| Option | Adapters | Meaning |
+| --- | --- | --- |
+| `branch` | jj, git | Target branch of `checkout sync`. Default: the default branch of the remote |
+| `track` | jj | List of bookmark patterns, e.g. `main` or `glob:task/*` |
+
+A `track` entry is a jj [string pattern](https://docs.jj-vcs.dev/latest/revsets/#string-patterns). A bare name is a glob. After a clone or the fetch of a restore, the jj adapter:
+
+1. tracks the remote bookmarks that match an entry.
+2. sets the repository config `remotes.<remote>.auto-track-bookmarks` to the entries, so that jj also tracks matching bookmarks that a later fetch creates. This replaces an earlier value.
+
+If jj rejects a pattern, the adapter prints a warning and leaves the config unchanged. `checkout adopt` reads the repository value of `remotes.<remote>.auto-track-bookmarks` into a single `track` entry.
 
 Helper pods run git with `StrictHostKeyChecking=accept-new`, because nobody can confirm a host key prompt there.
 
@@ -285,7 +343,7 @@ A sync hook brings a workspace in line with its files after they change from out
 - A checkout sync hook (`checkouts[].hooks.sync`) runs in each changed workspace of the checkout.
 - The project sync hook (`hooks.sync`) runs once in the project root, after the checkout sync hooks.
 
-The hooks run with bash, with the env vars of the project container, including the mounted Secrets. The env var `DEV_HOOK_TRIGGER` names the operation that runs the hook: `add`, `handoff`, `merge`, `restore` or `manual`.
+The hooks run with bash, with the env vars of the project container, including the mounted Secrets. The env var `DEV_HOOK_TRIGGER` names the operation that runs the hook: `add`, `sync`, `handoff`, `merge`, `restore` or `manual`.
 
 Run the hooks by hand:
 
@@ -560,7 +618,7 @@ With "last matching rule wins", the order of concatenated rules matters. `concat
 
 `handoff` makes the target replica a copy of the source replica:
 
-1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, its checkouts must be clean and pushed too, and the source config must have all of its checkouts.
+1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, the restore must not lose work there: the workspaces that move must be clean, and the moves must not make unpushed commits unreachable. The source config must have all of the target checkouts.
 2. Overwrite the target config, the target project Secret and the target SSH keys with the source versions. The same SSH identity then works on every cluster.
 3. Create the target volume if it is missing, with the size of the source volume.
 4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing workspaces, and move each workspace to its recorded commit.
@@ -586,7 +644,7 @@ Project handoff does not sync the shared state. Use `dev state handoff` for that
 | Kind | Meaning |
 | --- | --- |
 | `external-workspace` | A workspace lies outside the project root |
-| `target-loss` | A target checkout has a finding that refuses. The restore loses this work |
+| `target-loss` | The restore of a target checkout loses work: a workspace that moves is dirty or conflicted, or the move makes unpushed commits unreachable. Moves that are not fast-forwards are reported, and do not refuse |
 | `checkout-removal` | The handoff removes a checkout from the target config. Its files become untracked files |
 | `rename` | A project backup is restored under another project name. The new project shares the SSH identity and the project Secret of the original project |
 
