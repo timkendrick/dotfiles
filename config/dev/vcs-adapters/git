@@ -24,10 +24,18 @@ Subcommands:
                                    Fetch, recreate missing worktrees, and move each worktree and
                                    branch to its recorded commit. Print the paths of the changed
                                    worktrees, NUL-separated.
+  remote-manifest <path> <url> <options>
+                                   Fetch, and print a manifest that puts the main worktree on the
+                                   target branch of the remote
+  check-restore <path> <url> <manifest>
+                                   Fetch, and print the findings of a restore of <manifest>, in the
+                                   format of check
   options <path> <url>             Print the options that the repository config implies, as JSON
   validate-options <options>       Print the errors of an options object, one per line
 
-The options object (JSON) has no fields.
+Options object (JSON):
+  branch                           Target branch of remote-manifest (default: the default branch
+                                   of the remote)
 
 Options:
   -h, --help                       Show this help message and exit
@@ -85,6 +93,42 @@ worktree_paths() {
   git -C "$1" worktree list --porcelain | sed -n 's/^worktree //p'
 }
 
+# Print the default branch of the remote with <url>
+remote_default_branch() {
+  local url="$1"
+  local ref
+  ref="$(git ls-remote --symref "$url" HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" { print $2 }')"
+  [[ "$ref" == refs/heads/* ]] || die "cannot read the default branch of $url"
+  echo "${ref#refs/heads/}"
+}
+
+# Print the target branch of an options object
+target_branch() {
+  local url="$1"
+  local options="$2"
+  local branch
+  branch="$(jq --raw-output '.branch // empty' <<<"$options")"
+  [[ -n "$branch" ]] || branch="$(remote_default_branch "$url")"
+  echo "$branch"
+}
+
+fetch_remote() {
+  git -C "$1" fetch --quiet --prune "$2" >&2 || die "cannot fetch from $3"
+}
+
+# Exit with an error if a manifest is not a valid manifest of this adapter
+validate_manifest() {
+  local manifest="$1"
+  [[ "$(head -n 1 "$manifest")" == "$MANIFEST_HEADER" ]] || die "$manifest is not a manifest of this adapter"
+  local kind first second third extra
+  while IFS=$'\t' read -r kind first second third extra; do
+    case "$kind" in
+      worktree|branch) [[ -n "$third" && -z "$extra" ]] || die "invalid manifest line: $kind $first" ;;
+      *) die "unknown manifest field: $kind" ;;
+    esac
+  done < <(tail -n +2 "$manifest")
+}
+
 # Print a finding with tabs and line breaks in the detail replaced by spaces
 finding() {
   printf '%s\t%s\t%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\t\n' '  ')"
@@ -111,7 +155,7 @@ cmd_check() {
   local url="$2"
   local remote root
   remote="$(remote_name "$path" "$url")"
-  git -C "$path" fetch --quiet --prune "$remote" >&2 || die "cannot fetch from $url"
+  fetch_remote "$path" "$remote" "$url"
   root="$(cd "$path" && pwd -P)"
   local worktree name count
   while IFS= read -r worktree; do
@@ -195,13 +239,112 @@ cmd_clone() {
   git clone --quiet "$url" "$path" >&2
 }
 
+cmd_remote_manifest() {
+  local path="$1"
+  local url="$2"
+  local options="$3"
+  local remote branch commit
+  remote="$(remote_name "$path" "$url")"
+  fetch_remote "$path" "$remote" "$url"
+  branch="$(target_branch "$url" "$options")"
+  commit="$(git -C "$path" rev-parse --verify --quiet "refs/remotes/$remote/$branch^{commit}")" \
+    || die "branch $branch is not on remote $remote"
+  echo "$MANIFEST_HEADER"
+  printf 'worktree\t.\t%s\t%s\n' "$branch" "$commit"
+  printf 'branch\t%s\t%s\t%s\n' "$branch" "$commit" "$branch"
+}
+
+# Print the findings of moving a branch to a commit: the commits that only the branch reaches,
+# and a move that is not a fast-forward
+branch_move_findings() {
+  local path="$1"
+  local remote="$2"
+  local branch="$3"
+  local commit="$4"
+  local old count
+  old="$(git -C "$path" rev-parse --verify --quiet "refs/heads/$branch")" || return 0
+  [[ "$old" != "$commit" ]] || return 0
+  count="$(git -C "$path" rev-list --count "$old" --not "$commit" --remotes="$remote" --exclude="$branch" --branches)"
+  if [[ "$count" -gt 0 ]]; then
+    finding unpushed refuse "$count commits on branch $branch that the restore makes unreachable"
+  fi
+  if ! git -C "$path" merge-base --is-ancestor "$old" "$commit"; then
+    finding non-fast-forward warn "branch $branch moves from ${old:0:12} to ${commit:0:12}"
+  fi
+}
+
+# Print the name of the worktree that has a branch checked out, or nothing
+branch_worktree() {
+  git -C "$1" worktree list --porcelain | awk -v ref="refs/heads/$2" '
+    /^worktree / { worktree = substr($0, 10) }
+    $0 == "branch " ref { print worktree }
+  '
+}
+
+cmd_check_restore() {
+  local path="$1"
+  local url="$2"
+  local manifest="$3"
+  validate_manifest "$manifest"
+  local remote root
+  remote="$(remote_name "$path" "$url")"
+  fetch_remote "$path" "$remote" "$url"
+  root="$(cd "$path" && pwd -P)"
+
+  local kind first second third worktree_branches=" "
+  while IFS=$'\t' read -r kind first second third; do
+    [[ "$kind" == worktree ]] || continue
+    local worktree="$root/$first" current_branch current_commit count
+    [[ "$first" != . ]] || worktree="$root"
+    [[ "$second" == - ]] || worktree_branches+="$second "
+    if [[ ! -d "$worktree" ]] || ! commit_exists "$root" "$third"; then
+      continue
+    fi
+    read -r current_branch current_commit <<<"$(worktree_state "$worktree")"
+    [[ "$current_branch" != "$second" || "$current_commit" != "$third" ]] || continue
+    count="$(git -C "$worktree" status --porcelain --untracked-files=normal | grep -c . || true)"
+    if [[ "$count" -gt 0 ]]; then
+      finding dirty refuse "$count changed or untracked files in worktree $first"
+    fi
+    count="$(git -C "$worktree" ls-files --unmerged | cut -f2 | sort -u | grep -c . || true)"
+    if [[ "$count" -gt 0 ]]; then
+      finding conflicts refuse "$count unmerged files in worktree $first"
+    fi
+    if [[ "$current_branch" == - && "$current_commit" != - ]]; then
+      count="$(git -C "$worktree" rev-list --count HEAD --not "$third" --remotes="$remote" --branches)"
+      if [[ "$count" -gt 0 ]]; then
+        finding unpushed refuse "$count commits on the detached HEAD of worktree $first that the restore makes unreachable"
+      fi
+    fi
+    if [[ "$current_branch" != "$second" ]]; then
+      finding non-fast-forward warn "worktree $first moves from ${current_branch/#-/a detached HEAD} to ${second/#-/a detached HEAD}"
+    elif [[ "$current_commit" != - ]] && ! git -C "$worktree" merge-base --is-ancestor "$current_commit" "$third"; then
+      finding non-fast-forward warn "worktree $first moves from ${current_commit:0:12} to ${third:0:12}"
+    fi
+    [[ "$second" == - ]] || branch_move_findings "$root" "$remote" "$second" "$third"
+  done < <(tail -n +2 "$manifest")
+
+  local branch commit
+  while IFS=$'\t' read -r kind branch commit; do
+    [[ "$kind" == branch && "$worktree_branches" != *" $branch "* ]] || continue
+    commit_exists "$root" "$commit" || continue
+    [[ -z "$(branch_worktree "$root" "$branch")" ]] || continue
+    branch_move_findings "$root" "$remote" "$branch" "$commit"
+  done < <(tail -n +2 "$manifest")
+}
+
 cmd_options() {
   echo '{}'
 }
 
 cmd_validate_options() {
-  jq --raw-output 'if type != "object" then "expected a mapping" else keys[] | "unknown field: \(.)" end' <<<"$1" 2>/dev/null \
-    || echo "expected a JSON object"
+  jq --raw-output '
+    if type != "object" then "expected a mapping"
+    else
+      (keys[] | select(. != "branch") | "unknown field: \(.)"),
+      (if has("branch") and ((.branch | type) != "string" or .branch == "") then "branch: expected a non-empty string" else empty end)
+    end
+  ' <<<"$1" 2>/dev/null || echo "expected a JSON object"
 }
 
 commit_exists() {
@@ -244,18 +387,14 @@ cmd_restore() {
   local path="$1"
   local url="$2"
   local manifest="$3"
-  [[ "$(head -n 1 "$manifest")" == "$MANIFEST_HEADER" ]] || die "$manifest is not a manifest of this adapter"
+  validate_manifest "$manifest"
   local remote root
   remote="$(remote_name "$path" "$url")"
-  git -C "$path" fetch --quiet --prune "$remote" >&2 || die "cannot fetch from $url"
+  fetch_remote "$path" "$remote" "$url"
   root="$(cd "$path" && pwd -P)"
 
-  local kind first second third extra checked_out=" "
-  while IFS=$'\t' read -r kind first second third extra; do
-    case "$kind" in
-      worktree|branch) [[ -n "$third" && -z "$extra" ]] || die "invalid manifest line: $kind $first" ;;
-      *) die "unknown manifest field: $kind" ;;
-    esac
+  local kind first second third checked_out=" "
+  while IFS=$'\t' read -r kind first second third; do
     [[ "$kind" == worktree ]] || continue
     local worktree="$root/$first" before created=false
     if [[ "$first" == . ]]; then
@@ -304,7 +443,7 @@ case "$subcommand" in
   -h|--help) usage; exit 0 ;;
   detect|remotes|workspaces|files|validate-options) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
   check|manifest|options) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
-  clone) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  clone|remote-manifest|check-restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
   restore) [[ $# -eq 4 ]] || { usage >&2; exit 1; } ;;
   *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
 esac

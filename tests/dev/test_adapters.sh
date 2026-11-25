@@ -248,3 +248,105 @@ track: expected a list of non-empty strings" "$(adapter jj validate-options '{"t
   assert_eq "" "$(adapter git validate-options '{}')"
   assert_eq "unknown field: track" "$(adapter git validate-options '{"track":[]}')"
 }
+
+# Print the remote manifest of a repository into the file "manifest"
+write_remote_manifest() {
+  local options="${3:-}"
+  adapter "$1" remote-manifest "$2" "$remote_url" "${options:-"{}"}" >manifest
+}
+
+test_adapter_git_remote_manifest() {
+  setup_vcs
+  push_branches main next
+  git clone --quiet "$remote_url" repo 2>/dev/null
+  local main
+  main="$(git -C seed rev-parse HEAD)"
+  write_remote_manifest git repo
+  assert_eq "dev-vcs-manifest git 1
+worktree${TAB_CHAR}.${TAB_CHAR}main${TAB_CHAR}$main
+branch${TAB_CHAR}main${TAB_CHAR}$main${TAB_CHAR}main" "$(cat manifest)"
+  write_remote_manifest git repo '{"branch":"next"}'
+  assert_contains "$(cat manifest)" "worktree${TAB_CHAR}.${TAB_CHAR}next${TAB_CHAR}$main"
+  assert_status 1 adapter git remote-manifest repo "$remote_url" '{"branch":"nope"}'
+}
+
+test_adapter_git_check_restore() {
+  setup_vcs
+  push_branches main
+  git clone --quiet "$remote_url" repo 2>/dev/null
+  commit_file seed b
+  git -C seed push --quiet origin HEAD:refs/heads/main 2>/dev/null
+  write_remote_manifest git repo
+  assert_eq "" "$(adapter git check-restore repo "$remote_url" manifest)" "a fast-forward has no findings"
+
+  echo x >repo/untracked
+  assert_contains "$(adapter git check-restore repo "$remote_url" manifest)" \
+    "dirty${TAB_CHAR}refuse${TAB_CHAR}1 changed or untracked files in worktree ."
+  rm repo/untracked
+
+  git -C repo checkout --quiet -b feat
+  assert_eq "non-fast-forward${TAB_CHAR}warn${TAB_CHAR}worktree . moves from feat to main" \
+    "$(adapter git check-restore repo "$remote_url" manifest)"
+
+  git -C repo checkout --quiet main
+  commit_file repo local
+  local output
+  output="$(adapter git check-restore repo "$remote_url" manifest)"
+  assert_contains "$output" "unpushed${TAB_CHAR}refuse${TAB_CHAR}1 commits on branch main that the restore makes unreachable"
+  assert_contains "$output" "non-fast-forward${TAB_CHAR}warn${TAB_CHAR}worktree . moves from"
+
+  git -C repo checkout --quiet --detach
+  git -C repo branch --quiet --force main origin/main
+  commit_file repo detached
+  output="$(adapter git check-restore repo "$remote_url" manifest)"
+  assert_contains "$output" "unpushed${TAB_CHAR}refuse${TAB_CHAR}2 commits on the detached HEAD of worktree . that the restore makes unreachable"
+  assert_contains "$output" "non-fast-forward${TAB_CHAR}warn${TAB_CHAR}worktree . moves from a detached HEAD to main"
+
+  adapter git restore repo "$remote_url" manifest '{}' >/dev/null 2>&1
+  assert_eq "main $(git -C seed rev-parse HEAD)" "$(git -C repo symbolic-ref --short HEAD) $(git -C repo rev-parse HEAD)"
+  assert_eq "" "$(adapter git check-restore repo "$remote_url" manifest)" "a restored worktree has no findings"
+}
+
+test_adapter_jj_remote_manifest() {
+  setup_vcs
+  push_branches main next
+  jj git clone --quiet "$remote_url" repo 2>/dev/null
+  local main
+  main="$(git -C seed rev-parse HEAD)"
+  write_remote_manifest jj repo
+  assert_eq "dev-vcs-manifest jj 1
+workspace${TAB_CHAR}default${TAB_CHAR}.${TAB_CHAR}$main" "$(cat manifest)"
+  write_remote_manifest jj repo '{"branch":"next"}'
+  assert_contains "$(cat manifest)" "$main"
+  assert_status 1 adapter jj remote-manifest repo "$remote_url" '{"branch":"nope"}'
+}
+
+test_adapter_jj_check_restore() {
+  setup_vcs
+  push_branches main
+  jj git clone --quiet "$remote_url" repo 2>/dev/null
+  commit_file seed b
+  git -C seed push --quiet origin HEAD:refs/heads/main 2>/dev/null
+  write_remote_manifest jj repo
+  assert_eq "" "$(adapter jj check-restore repo "$remote_url" manifest)" "a fast-forward has no findings"
+
+  echo x >repo/file
+  assert_eq "dirty${TAB_CHAR}refuse${TAB_CHAR}non-empty working copy in workspace default" \
+    "$(adapter jj check-restore repo "$remote_url" manifest)"
+  rm repo/file
+
+  (cd repo && jj new --quiet 'root()' && echo side >side && jj commit --quiet -m side) 2>/dev/null
+  assert_contains "$(adapter jj check-restore repo "$remote_url" manifest)" \
+    "non-fast-forward${TAB_CHAR}warn${TAB_CHAR}workspace default moves from"
+
+  adapter jj restore repo "$remote_url" manifest '{}' >/dev/null 2>&1
+  assert_eq "$(git -C seed rev-parse HEAD)" "$(jj -R repo --ignore-working-copy log --no-graph -r @- -T commit_id)"
+  assert_eq "" "$(adapter jj check-restore repo "$remote_url" manifest)" "a restored workspace has no findings"
+}
+
+test_adapter_validate_branch_option() {
+  assert_eq "" "$(adapter git validate-options '{"branch":"main"}')"
+  assert_eq "" "$(adapter jj validate-options '{"branch":"main","track":["main"]}')"
+  assert_eq "branch: expected a non-empty string" "$(adapter git validate-options '{"branch":""}')"
+  assert_eq "branch: expected a non-empty string" "$(adapter jj validate-options '{"branch":1}')"
+}

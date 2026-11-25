@@ -25,6 +25,12 @@ Subcommands:
                                    recreate missing workspaces, and start a new working-copy commit
                                    on the recorded parents of each workspace. Print the paths of
                                    the changed workspaces, NUL-separated.
+  remote-manifest <path> <url> <options>
+                                   Fetch, and print a manifest that puts the workspace at <path> on
+                                   a new working-copy commit on the target bookmark of the remote
+  check-restore <path> <url> <manifest>
+                                   Fetch, and print the findings of a restore of <manifest>, in the
+                                   format of check
   options <path> <url>             Print the options that the repository config implies, as JSON
   validate-options <options>       Print the errors of an options object, one per line
 
@@ -34,6 +40,8 @@ Options object (JSON):
                                    of the remote, and set the repository config
                                    remotes.<remote>.auto-track-bookmarks to the patterns, so that
                                    jj also tracks matching bookmarks that a later fetch creates.
+  branch                           Target bookmark of remote-manifest (default: the default branch
+                                   of the remote)
 
 Options:
   -h, --help                       Show this help message and exit
@@ -91,14 +99,14 @@ remote_name() {
   die "$path has no remote with the URL $url"
 }
 
-# Print a string as a TOML basic string
-toml_string() {
+# Print a string as a double-quoted string, for TOML values and revset string literals
+quoted_string() {
   jq --null-input --arg value "$1" '$value'
 }
 
 # Print the config key of the bookmark tracking patterns of a remote
 auto_track_key() {
-  echo "remotes.$(toml_string "$1").auto-track-bookmarks"
+  echo "remotes.$(quoted_string "$1").auto-track-bookmarks"
 }
 
 # Track the remote bookmarks that match the "track" patterns of an options object, and store the
@@ -114,13 +122,65 @@ apply_track() {
     log "Warning: cannot track the bookmarks of $remote that match: $expression"
     return 0
   fi
-  jj --repository "$path" config set --repo "$(auto_track_key "$remote")" "$(toml_string "$expression")"
+  jj --repository "$path" config set --repo "$(auto_track_key "$remote")" "$(quoted_string "$expression")"
 }
 
 # Print the workspaces as lines of "<name> TAB <root> TAB <comma-separated parent commits of @>"
 workspace_records() {
   jj_read "$1" workspace list \
     -T 'name ++ "\t" ++ self.root() ++ "\t" ++ target.parents().map(|c| c.commit_id()).join(",") ++ "\n"'
+}
+
+# Print "<name> TAB <comma-separated parent commits of @>" of the workspace whose root is <dir>, or
+# nothing
+workspace_at() {
+  local path="$1"
+  local dir="$2"
+  [[ -d "$dir" ]] || return 0
+  local dir_real name root parents
+  dir_real="$(cd "$dir" && pwd -P)"
+  while IFS=$'\t' read -r name root parents; do
+    if [[ -d "$root" && "$(cd "$root" && pwd -P)" == "$dir_real" ]]; then
+      printf '%s\t%s\n' "$name" "$parents"
+    fi
+  done < <(workspace_records "$path")
+}
+
+# Print the default branch of the remote with <url>
+remote_default_branch() {
+  local url="$1"
+  local ref
+  ref="$(git ls-remote --symref "$url" HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" { print $2 }')"
+  [[ "$ref" == refs/heads/* ]] || die "cannot read the default branch of $url"
+  echo "${ref#refs/heads/}"
+}
+
+# Print the target bookmark of an options object
+target_branch() {
+  local url="$1"
+  local options="$2"
+  local branch
+  branch="$(jq --raw-output '.branch // empty' <<<"$options")"
+  [[ -n "$branch" ]] || branch="$(remote_default_branch "$url")"
+  echo "$branch"
+}
+
+fetch_remote() {
+  jj --repository "$1" git fetch --quiet --remote "$2" >&2 || die "cannot fetch from $3"
+}
+
+# Exit with an error if a manifest is not a valid manifest of this adapter
+validate_manifest() {
+  local manifest="$1"
+  [[ "$(head -n 1 "$manifest")" == "$MANIFEST_HEADER" ]] || die "$manifest is not a manifest of this adapter"
+  local kind first second third extra
+  while IFS=$'\t' read -r kind first second third extra; do
+    case "$kind" in
+      track) [[ -n "$first" && -z "$second" ]] || die "invalid manifest line: $kind" ;;
+      workspace) [[ -n "$third" && -z "$extra" ]] || die "invalid manifest line: $kind $first" ;;
+      *) die "unknown manifest field: $kind" ;;
+    esac
+  done < <(tail -n +2 "$manifest")
 }
 
 # Record the pending file changes of every workspace into its working-copy commit
@@ -164,7 +224,7 @@ cmd_check() {
   local url="$2"
   local remote
   remote="$(remote_name "$path" "$url")"
-  jj --repository "$path" git fetch --quiet --remote "$remote" >&2 || die "cannot fetch from $url"
+  fetch_remote "$path" "$remote" "$url"
   snapshot_workspaces "$path"
   local count names="" name root parents
   while IFS=$'\t' read -r name root parents; do
@@ -263,9 +323,10 @@ cmd_validate_options() {
   jq --raw-output '
     if type != "object" then "expected a mapping"
     else
-      (keys[] | select(. != "track") | "unknown field: \(.)"),
+      (keys[] | select(IN("track", "branch") | not) | "unknown field: \(.)"),
       (if has("track") and ((.track | type) != "array" or (.track | any(type != "string" or . == "")))
-       then "track: expected a list of non-empty strings" else empty end)
+       then "track: expected a list of non-empty strings" else empty end),
+      (if has("branch") and ((.branch | type) != "string" or .branch == "") then "branch: expected a non-empty string" else empty end)
     end
   ' <<<"$1" 2>/dev/null || echo "expected a JSON object"
 }
@@ -274,25 +335,74 @@ commit_exists() {
   [[ -n "$(jj_read "$1" log --no-graph -r "present($2)" -T commit_id 2>/dev/null)" ]]
 }
 
+cmd_remote_manifest() {
+  local path="$1"
+  local url="$2"
+  local options="$3"
+  local remote branch commit workspace parents
+  remote="$(remote_name "$path" "$url")"
+  fetch_remote "$path" "$remote" "$url"
+  branch="$(target_branch "$url" "$options")"
+  commit="$(jj_read "$path" log --no-graph \
+    -r "remote_bookmarks(exact:$(quoted_string "$branch"), remote=exact:$(quoted_string "$remote"))" -T commit_id)"
+  [[ -n "$commit" ]] || die "bookmark $branch is not on remote $remote"
+  IFS=$'\t' read -r workspace parents <<<"$(workspace_at "$path" "$path")"
+  [[ -n "$workspace" ]] || die "$path is not the root of a workspace"
+  echo "$MANIFEST_HEADER"
+  printf 'workspace\t%s\t.\t%s\n' "$workspace" "$commit"
+}
+
+cmd_check_restore() {
+  local path="$1"
+  local url="$2"
+  local manifest="$3"
+  validate_manifest "$manifest"
+  local remote root
+  remote="$(remote_name "$path" "$url")"
+  fetch_remote "$path" "$remote" "$url"
+  snapshot_workspaces "$path"
+  root="$(cd "$path" && pwd -P)"
+
+  local kind name relative parents
+  while IFS=$'\t' read -r kind name relative parents; do
+    [[ "$kind" == workspace ]] || continue
+    local target="$root/$relative" parent missing=false
+    [[ "$relative" != . ]] || target="$root"
+    for parent in ${parents//,/ }; do
+      commit_exists "$path" "$parent" || missing=true
+    done
+    [[ "$missing" == false ]] || continue
+    local existing existing_parents
+    IFS=$'\t' read -r existing existing_parents <<<"$(workspace_at "$path" "$target")"
+    [[ -n "$existing" && "$existing_parents" != "$parents" ]] || continue
+    local working_copy
+    working_copy="$(quoted_string "$existing")@"
+    if [[ "$(revset_count "$path" "$working_copy & (~empty() | ~description(exact:\"\"))")" -gt 0 ]]; then
+      finding dirty refuse "non-empty working copy in workspace $existing"
+    fi
+    if [[ "$(revset_count "$path" "$working_copy & conflicts()")" -gt 0 ]]; then
+      finding conflicts refuse "conflicted working copy in workspace $existing"
+    fi
+    if [[ "$(revset_count "$path" "$working_copy- ~ ::(${parents//,/ | })")" -gt 0 ]]; then
+      finding non-fast-forward warn "workspace $existing moves from ${existing_parents//,/+} to ${parents//,/+}"
+    fi
+  done < <(tail -n +2 "$manifest")
+}
+
 cmd_restore() {
   local path="$1"
   local url="$2"
   local manifest="$3"
   local options="$4"
-  [[ "$(head -n 1 "$manifest")" == "$MANIFEST_HEADER" ]] || die "$manifest is not a manifest of this adapter"
+  validate_manifest "$manifest"
   local remote root
   remote="$(remote_name "$path" "$url")"
-  jj --repository "$path" git fetch --quiet --remote "$remote" >&2 || die "cannot fetch from $url"
+  fetch_remote "$path" "$remote" "$url"
   apply_track "$path" "$remote" "$options"
   root="$(cd "$path" && pwd -P)"
 
-  local kind first second third extra
-  while IFS=$'\t' read -r kind first second third extra; do
-    case "$kind" in
-      track) [[ -n "$first" && -z "$second" ]] || die "invalid manifest line: $kind" ;;
-      workspace) [[ -n "$third" && -z "$extra" ]] || die "invalid manifest line: $kind $first" ;;
-      *) die "unknown manifest field: $kind" ;;
-    esac
+  local kind first second third
+  while IFS=$'\t' read -r kind first second; do
     if [[ "$kind" == track ]]; then
       jj --repository "$path" bookmark track "$first@$remote" >/dev/null 2>&1 \
         || log "Warning: cannot track bookmark $first@$remote"
@@ -312,17 +422,8 @@ cmd_restore() {
       log "Warning: the parents of workspace $name are not on the remote: the workspace stays unchanged"
       continue
     fi
-    local existing="" existing_parents="" record_name record_root record_parents
-    if [[ -d "$target" ]]; then
-      local target_real
-      target_real="$(cd "$target" && pwd -P)"
-      while IFS=$'\t' read -r record_name record_root record_parents; do
-        if [[ -d "$record_root" && "$(cd "$record_root" && pwd -P)" == "$target_real" ]]; then
-          existing="$record_name"
-          existing_parents="$record_parents"
-        fi
-      done < <(workspace_records "$path")
-    fi
+    local existing existing_parents
+    IFS=$'\t' read -r existing existing_parents <<<"$(workspace_at "$path" "$target")"
     if [[ -z "$existing" ]]; then
       if workspace_records "$path" | cut -f1 | grep -qxF "$name"; then
         jj --repository "$path" workspace forget "$name" >/dev/null
@@ -351,7 +452,7 @@ case "$subcommand" in
   -h|--help) usage; exit 0 ;;
   detect|remotes|workspaces|files|validate-options) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
   check|manifest|options) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
-  clone) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  clone|remote-manifest|check-restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
   restore) [[ $# -eq 4 ]] || { usage >&2; exit 1; } ;;
   *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
 esac
