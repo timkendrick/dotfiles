@@ -409,7 +409,8 @@ record_source_manifests() {
 # Endpoint of the target replica, set by check_project_target if the target has a volume
 target_endpoint=""
 
-# Check the project replica on the current side as the target of a handoff or a restore
+# Check the project replica on the current side as the target of a handoff or a restore of the
+# source manifests in $work_dir/manifests
 check_project_target() {
   local name="$1"
   target_endpoint=""
@@ -423,7 +424,7 @@ check_project_target() {
   [[ -n "$(project_volume_size "$name")" ]] || return 0
   open_stopped_project_endpoint "$name" target_endpoint
   echo "target checkouts"
-  report_checks "$target_endpoint" "$target_definition" target target
+  report_restore_checks "$target_endpoint" "$source_definition" "$work_dir/manifests" target target
   report_external_workspaces "$target_endpoint" "$target_definition" target target
 }
 
@@ -469,10 +470,10 @@ cmd_project_handoff() {
 
   select_side "$opt_from"
   read_project_source "$name" "$opt_from"
+  record_source_manifests
   select_side "$opt_to"
   check_project_target "$name"
   check_refusals handoff
-  record_source_manifests
 
   if [[ "$opt_dry_run" == true ]]; then
     local planning_target="$target_endpoint"
