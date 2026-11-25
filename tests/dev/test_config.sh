@@ -68,3 +68,29 @@ test_config_add_checkout() {
     vcs: git
     url: u" "$(add_checkout "checkouts: []" a git u '{}')"
 }
+
+test_config_checkout_changes() {
+  local old new
+  old=$'checkouts:\n  - {path: a, vcs: git, url: u}\n  - {path: b, vcs: git, url: u}\n  - {path: c, vcs: git, url: u}\n  - {path: d, vcs: jj, url: u, hooks: {sync: x}}\n  - {path: e, vcs: jj, url: u}\n'
+  new=$'checkouts:\n  - {path: a, vcs: git, url: v}\n  - {path: b, vcs: jj, url: u}\n  - {path: c, vcs: git, url: u, options: {branch: next}}\n  - {path: d, vcs: jj, url: u}\n  - {path: e, vcs: jj, url: u}\n  - {path: f, vcs: git, url: w}\n'
+  assert_eq "url${TAB_CHAR}a${TAB_CHAR}git${TAB_CHAR}v${TAB_CHAR}{}
+vcs${TAB_CHAR}b${TAB_CHAR}jj${TAB_CHAR}u${TAB_CHAR}{}
+sync${TAB_CHAR}c${TAB_CHAR}git${TAB_CHAR}u${TAB_CHAR}{\"branch\":\"next\"}
+sync${TAB_CHAR}f${TAB_CHAR}git${TAB_CHAR}w${TAB_CHAR}{}" "$(checkout_changes "$old" "$new")"
+  assert_eq "" "$(checkout_changes "" "checkouts: []")"
+}
+
+test_config_checkout_sync_hints() {
+  local output
+  output="$(checkout_sync_hints demo $'checkouts:\n  - {path: a, vcs: jj, url: u}\n' \
+    $'checkouts:\n  - {path: a, vcs: jj, url: v, options: {track: [main]}}\n  - {path: b, vcs: git, url: w}\n' 2>&1)"
+  assert_contains "$output" "Point a remote of the repository at v"
+  assert_contains "$output" "dev project checkout remove demo a && dev project checkout add demo a --vcs jj --url v --options '{\"track\":[\"main\"]}'"
+  assert_contains "$output" "dev project checkout sync demo --path b"
+}
+
+test_config_checkout_replace_hint_quotes_options() {
+  local output
+  output="$(checkout_replace_hint demo a jj u '{"track":["it'"'"'s"]}' 2>&1)"
+  assert_eq "{\"track\":[\"it's\"]}" "$(eval "printf '%s' ${output##*--options }")"
+}

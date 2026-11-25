@@ -361,8 +361,68 @@ cmd_project_edit() {
     fi
     write_project_config "$name" "$edited" "$files"
     log "Updated the project.yaml of $name"
+    checkout_sync_hints "$name" "$project_yaml" "$edited"
     regenerate_project_deployment "$name"
   fi
+}
+
+# Log how to apply the added or changed checkouts of an edited project.yaml
+# Usage: checkout_sync_hints <project> <old-project-yaml> <new-project-yaml>
+checkout_sync_hints() {
+  local name="$1"
+  local change path vcs url options
+  while IFS=$'\t' read -r change path vcs url options; do
+    case "$change" in
+      sync)
+        log "Checkout $path is new or has new options. Sync it with:"
+        log "  dev project checkout sync $name --path $path"
+        ;;
+      url)
+        log "The URL of checkout $path changed. Point a remote of the repository at $url"
+        log "(\"git remote set-url\" or \"jj git remote set-url\") and sync it with:"
+        log "  dev project checkout sync $name --path $path"
+        log "Or delete the checkout and clone it again:"
+        checkout_replace_hint "$name" "$path" "$vcs" "$url" "$options"
+        ;;
+      vcs)
+        log "The VCS of checkout $path changed to $vcs. Convert the repository (e.g. with"
+        log "\"jj git init --colocate\") and sync it with:"
+        log "  dev project checkout sync $name --path $path"
+        log "Or delete the checkout and clone it again:"
+        checkout_replace_hint "$name" "$path" "$vcs" "$url" "$options"
+        ;;
+    esac
+  done < <(checkout_changes "$2" "$3")
+}
+
+# Print "<change> TAB <path> TAB <vcs> TAB <url> TAB <options>" for each added or changed checkout
+# of a new project.yaml, where <change> is "vcs", "url" or "sync" (added, or new options)
+checkout_changes() {
+  jq --raw-output --null-input --argjson old "$(printf '%s\n' "$1" | yaml_to_json)" \
+    --argjson new "$(printf '%s\n' "$2" | yaml_to_json)" '
+    ($old.checkouts // []) as $before
+    | $new.checkouts // [] | .[]
+    | . as $checkout
+    | ($before | map(select(.path == $checkout.path)) | first) as $previous
+    | if $previous == null then "sync"
+      elif $previous.vcs != .vcs then "vcs"
+      elif $previous.url != .url then "url"
+      elif ($previous.options // {}) != (.options // {}) then "sync"
+      else empty end
+    | [., $checkout.path, $checkout.vcs, $checkout.url, ($checkout.options // {} | tojson)] | join("\t")
+  '
+}
+
+checkout_replace_hint() {
+  local name="$1"
+  local path="$2"
+  local vcs="$3"
+  local url="$4"
+  local options="$5"
+  local add="dev project checkout add $name $path --vcs $vcs --url $url"
+  local quote="'\\''"
+  [[ "$options" == '{}' ]] || add+=" --options '${options//\'/$quote}'"
+  log "  dev project checkout remove $name $path && $add"
 }
 
 cmd_project_delete() {
