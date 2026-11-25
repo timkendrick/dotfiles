@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Project sync: status, diff, merge and handoff
 
-# Refusals of the current command, as "<kind> US <detail> RS" records
+# Refusals of the current command, as "<kind> US <detail> US <override> RS" records
 refusals_file=""
 
 init_refusals() {
@@ -11,40 +11,69 @@ init_refusals() {
 }
 
 # Record a refusal, unless --allow names its kind
-# Usage: add_refusal <kind> <detail> [allowable]
+# Usage: add_refusal <kind> <detail> [<override>]
+# <override> is "allowable" (the default: --allow <kind> overrides the refusal), "not-allowable",
+# or the option that overrides the refusal, which the caller checks.
 add_refusal() {
   local kind="$1"
   local detail="$2"
-  local allowable="${3:-allowable}"
-  if [[ "$allowable" == allowable ]] && list_contains "$opt_allow" "$kind"; then
+  local override="${3:-allowable}"
+  if [[ "$override" == allowable ]] && list_contains "$opt_allow" "$kind"; then
     warn "allowed ($kind): $detail"
     return
   fi
-  printf '%s%s%s%s' "$kind" "$US" "$detail" "$RS" >>"$refusals_file"
+  printf '%s%s%s%s%s%s' "$kind" "$US" "$detail" "$US" "$override" "$RS" >>"$refusals_file"
 }
 
 # Print the refusals and exit with an error if there are any
-# Usage: check_refusals <operation> [allowable]
+# Usage: check_refusals <operation>
 check_refusals() {
   local operation="$1"
-  local allowable="${2:-allowable}"
   [[ -s "$refusals_file" ]] || return 0
   echo "refused"
-  local kind detail kinds=""
-  while IFS="$US" read -r -d "$RS" kind detail; do
+  local kind detail override kinds="" flags="" fixed=false
+  while IFS="$US" read -r -d "$RS" kind detail override; do
     printf '  %-20s %s\n' "$kind" "$detail"
-    list_contains "$kinds" "$kind" || kinds="${kinds:+$kinds,}$kind"
+    case "$override" in
+      allowable) list_contains "$kinds" "$kind" || kinds="${kinds:+$kinds,}$kind" ;;
+      not-allowable) fixed=true ;;
+      *) list_contains "$flags" "$override" || flags="${flags:+$flags,}$override" ;;
+    esac
   done <"$refusals_file"
-  if [[ "$allowable" == allowable ]]; then
-    die "the $operation refuses. Fix the findings, or override them with --allow $kinds"
+  local overrides=()
+  [[ -z "$flags" ]] || overrides+=("${flags//,/ }")
+  [[ -z "$kinds" ]] || overrides+=("--allow $kinds")
+  if [[ "$fixed" == false && ${#overrides[@]} -gt 0 ]]; then
+    die "the $operation refuses. Fix the findings, or override them with ${overrides[*]}"
   fi
   die "the $operation refuses"
 }
 
+# Print "<checkout> US <kind> US <severity> US <detail> RS" finding records, and record their refusals
+# Usage: report_findings <findings> <label> <refusal-mode>
+# <refusal-mode> is "source" (refusals of the finding kinds), "target" (refusals of kind
+# target-loss), "sync" (refusals of the finding kinds, and of moves that are not fast-forwards
+# unless --force) or "report" (no refusals).
+report_findings() {
+  local findings="$1"
+  local label="$2"
+  local mode="$3"
+  local checkout kind severity detail
+  while IFS="$US" read -r -d "$RS" checkout kind severity detail; do
+    printf '  %-12s %-16s %-8s %s\n' "$checkout" "$kind" "$severity" "$detail"
+    if [[ "$mode" == sync && "$kind" == non-fast-forward && "$opt_force" == false ]]; then
+      add_refusal non-fast-forward "$label: $checkout: $detail" --force
+    fi
+    [[ "$severity" == refuse ]] || continue
+    case "$mode" in
+      source|sync) add_refusal "$kind" "$label: $checkout: $detail" ;;
+      target) add_refusal target-loss "$label: $checkout: $kind: $detail" ;;
+    esac
+  done < <(printf '%s' "$findings")
+}
+
 # Run the adapter checks of a project replica, and print the findings
 # Usage: report_checks <endpoint> <definition> <label> <refusal-mode>
-# <refusal-mode> is "source" (refusals of the finding kinds), "target" (refusals of kind
-# target-loss) or "report" (no refusals).
 report_checks() {
   local endpoint="$1"
   local definition="$2"
@@ -53,15 +82,21 @@ report_checks() {
   local checks
   checks="$(call_with_lines endpoint_exec "$endpoint" checks "$(endpoint_root "$endpoint")" -- checkout_url_args "$definition")" \
     || die "cannot check the checkouts of $label"
-  local checkout kind severity detail
-  while IFS="$US" read -r -d "$RS" checkout kind severity detail; do
-    printf '  %-12s %-10s %-8s %s\n' "$checkout" "$kind" "$severity" "$detail"
-    [[ "$severity" == refuse ]] || continue
-    case "$mode" in
-      source) add_refusal "$kind" "$label: $checkout: $detail" ;;
-      target) add_refusal target-loss "$label: $checkout: $kind: $detail" ;;
-    esac
-  done < <(printf '%s' "$checks")
+  report_findings "$checks" "$label" "$mode"
+}
+
+# Print the findings of a restore of manifest records on a project replica
+# Usage: report_restore_checks <endpoint> <definition> <manifests-file> <label> <refusal-mode>
+report_restore_checks() {
+  local endpoint="$1"
+  local definition="$2"
+  local manifests="$3"
+  local label="$4"
+  local mode="$5"
+  local checks
+  checks="$(call_with_lines endpoint_exec --stdin "$endpoint" check-restore "$(endpoint_root "$endpoint")" \
+    -- checkout_url_args "$definition" <"$manifests")" || die "cannot check the checkouts of $label"
+  report_findings "$checks" "$label" "$mode"
 }
 
 # Report the workspaces outside the project root
@@ -231,7 +266,7 @@ cmd_project_merge() {
     "$(jq --raw-output '.files' <<<"$left_data")" "$(jq --raw-output '.files' <<<"$right_data")" \
     "$opt_files_strategy" --files-strategy files_rules_errors)"
   if [[ -s "$refusals_file" ]]; then
-    check_refusals "project $mode" not-allowable
+    check_refusals "project $mode"
   fi
   echo "  project.yaml and files resolved"
   local definition

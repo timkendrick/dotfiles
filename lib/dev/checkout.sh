@@ -233,6 +233,73 @@ cmd_checkout_remove() {
   log "Removed checkout $path from $name"
 }
 
+# Print the body of the manifest in a "<checkout> US <manifest> RS" record file, indented
+print_manifest_body() {
+  local record
+  IFS= read -r -d "$RS" record <"$1" || true
+  printf '%s\n' "${record#*"$US"}" | tail -n +2 | tr '\t' ' ' | sed 's/^/  /'
+}
+
+cmd_checkout_sync() {
+  local name="$1"
+  local path="$opt_path"
+  [[ -n "$path" ]] || die "checkout sync requires --path"
+  require_project "$name"
+  local definition checkout_definition
+  definition="$(project_definition "$name")"
+  require_checkout "$definition" "$path"
+  checkout_definition="$(jq --arg path "$path" '{checkouts: [.checkouts[] | select(.path == $path)]}' <<<"$definition")"
+  local vcs url options
+  {
+    IFS= read -r _
+    IFS= read -r vcs
+    IFS= read -r url
+    IFS= read -r options
+  } < <(checkout_restore_args "$checkout_definition")
+
+  init_refusals
+  ensure_work_dir
+  local endpoint root label
+  open_project_endpoint "$name" endpoint
+  root="$(endpoint_root "$endpoint")"
+  label="$(current_side)"
+  : >"$work_dir/changed"
+  local detected=""
+  if [[ "$(endpoint_exec "$endpoint" path-state "$root" "$path")" == nonempty ]]; then
+    detected="$(endpoint_exec "$endpoint" detect "$root" "$path")"
+  fi
+  if ! grep -qxF "$vcs" <<<"$detected"; then
+    if [[ "$opt_dry_run" == true ]]; then
+      echo "$path is not a $vcs repository: a sync clones it"
+      return 0
+    fi
+    endpoint_exec "$endpoint" ensure-checkout "$root" "$path" "$vcs" "$url" "$options" >"$work_dir/cloned" \
+      || die "cannot clone $path. If the vcs of the checkout changed, convert the repository (e.g. with" \
+        "\"jj git init --colocate\"), or remove the checkout and add it again"
+    [[ ! -s "$work_dir/cloned" ]] || printf '%s%s%s%s' "$path" "$US" "$path" "$RS" >>"$work_dir/changed"
+  fi
+  local remotes
+  remotes="$(endpoint_exec "$endpoint" adapter "$vcs" remotes "$root/$path")" || die "cannot read the remotes of $path"
+  grep -qxF "$url" <<<"$remotes" \
+    || die "$path has no remote with the URL $url. Point a remote at the URL (\"git remote set-url\" or" \
+      "\"jj git remote set-url\"), or remove the checkout and add it again"
+
+  endpoint_exec "$endpoint" remote-manifest "$root" "$path" "$vcs" "$url" "$options" >"$work_dir/manifests" \
+    || die "cannot read the target of $path from the remote"
+  echo "target"
+  print_manifest_body "$work_dir/manifests"
+  echo "checks"
+  report_restore_checks "$endpoint" "$checkout_definition" "$work_dir/manifests" "$label" sync
+  check_refusals "sync of $path"
+  [[ "$opt_dry_run" == false ]] || return 0
+
+  restore_checkouts "$endpoint" "$checkout_definition" "$work_dir/manifests" "$work_dir/changed-restore"
+  merge_changed_files "$work_dir/changed" "$work_dir/changed-restore"
+  run_sync_hooks "$endpoint" "$name" "$definition" sync "$work_dir/changed" \
+    || die "the sync completed, but a sync hook failed"
+  log "Synced checkout $path of $name"
+}
+
 cmd_checkout_list() {
   local name="$1"
   require_project "$name"

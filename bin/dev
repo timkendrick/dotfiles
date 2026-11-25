@@ -111,6 +111,14 @@ Project commands:
                              Add an existing repository as a checkout. The VCS adapter reads the
                              options from the repository config.
   project checkout remove <project> <path> [--keep-files]
+  project checkout sync <project> --path <path> [--force] [--allow <kind>[,<kind>...]] [--dry-run]
+                             Clone the checkout if it is missing, fetch, and put the workspace at
+                             <path> on the target branch of the remote: the "branch" option of the
+                             checkout, or the default branch of the remote. Run the sync hooks of
+                             the changed workspaces.
+      --force                  Move the workspace even if the move is not a fast-forward
+      --allow <kind>           Override refusals of the named kinds (dirty, conflicts, unpushed)
+      --dry-run                Print the target and the findings, and change nothing
   project checkout list <project>
   project status <project> [--side <side>]
                              Report whether a handoff from this replica would succeed, and the
@@ -219,6 +227,7 @@ opt_keep_files=false
 opt_vcs=""
 opt_url=""
 opt_options=""
+opt_path=""
 opt_from=""
 opt_to=""
 opt_left=""
@@ -251,6 +260,7 @@ command_options() {
     "project checkout add") echo "--vcs --url --options --overwrite" ;;
     "project checkout adopt") echo "--vcs --url" ;;
     "project checkout remove") echo "--keep-files" ;;
+    "project checkout sync") echo "--path --force --allow --dry-run" ;;
     "project status") echo "--side" ;;
     "project diff"|"project merge") echo "--left --right --config-strategy --files-strategy" ;;
     "project handoff") echo "--from --to --dry-run --allow" ;;
@@ -286,7 +296,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
@@ -305,6 +315,7 @@ while [[ $# -gt 0 ]]; do
         --vcs) opt_vcs="$2" ;;
         --url) opt_url="$2" ;;
         --options) opt_options="$2" ;;
+        --path) opt_path="$2" ;;
         --from) opt_from="$2" ;;
         --to) opt_to="$2" ;;
         --left) opt_left="$2" ;;
@@ -416,6 +427,7 @@ case "$command_key" in
   "project checkout adopt") expect_args 2 2; cmd_checkout_adopt "${args[@]}" ;;
   "project checkout remove") expect_args 2 2; cmd_checkout_remove "${args[@]}" ;;
   "project checkout list") expect_args 1 1; cmd_checkout_list "${args[0]}" ;;
+  "project checkout sync") expect_args 1 1; cmd_checkout_sync "${args[0]}" ;;
   "project status") expect_args 1 1; cmd_project_status "${args[0]}" ;;
   "project diff") expect_args 1 1; cmd_project_merge "${args[0]}" diff ;;
   "project merge") expect_args 1 1; cmd_project_merge "${args[0]}" merge ;;
