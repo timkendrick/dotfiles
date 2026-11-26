@@ -107,34 +107,35 @@ Build the dev container image in the current `kubectl` cluster:
 dev image build --node <node>
 ```
 
-Persist local hidden env files to the dev container:
+Persist local hidden env files to the dev containers:
 
 ```bash
 dev namespace env import ./zsh-env/.*.env
 ```
 
-Persist local hidden install plugins to the dev container:
+Persist local hidden install plugins to the dev containers:
 
 ```bash
 dev namespace config plugins sync ./scripts/install.d/.*.sh
 ```
 
-Start the dev container (reads settings from `dev-settings` cluster secret):
+Create a project with its own volume, and start its dev container:
 
 ```bash
-dev start
+dev project create --project <name> --storage 50Gi
+dev project start --project <name>
 ```
 
-Open a shell in the dev container:
+Open a shell in the project root:
 
 ```bash
-dev shell
+dev project shell --project <name>
 ```
 
-Restart the dev container (e.g. to apply changed install plugins):
+Restart the dev container of a project (e.g. to apply changed install plugins):
 
 ```bash
-dev restart
+dev project restart --project <name>
 ```
 
 Remove older dev images from the registry (or run `dev image build --prune`):
@@ -143,10 +144,10 @@ Remove older dev images from the registry (or run `dev image build --prune`):
 dev image prune
 ```
 
-Remove the dev container (keeps the home directory):
+Stop the dev container of a project (keeps the project volume and config):
 
 ```bash
-dev stop
+dev project stop --project <name>
 ```
 
 See [./docs/dev.md](./docs/dev.md) for more details.
