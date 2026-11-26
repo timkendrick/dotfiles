@@ -106,8 +106,9 @@ Project commands:
       add <file>               Authorize the public key in <file>
       remove <fingerprint>     Remove the key with <fingerprint> (as "list" prints it)
       list                     Print the fingerprint, the type and the comment of each key
-  project hook <hook> --project <name> [<worktree>...]
-                             Run a hook (sync) in all worktrees, or in the listed worktrees
+  project hook <hook> --project <name> [--worktree <path>]...
+                             Run a hook (sync) in all worktrees, or in the worktrees of the
+                             --worktree options (paths relative to the project root)
   project checkout add --project <name> --path <path> --vcs <vcs> --url <url> [--options <json>]
                        [--overwrite]
       --options <json>         Options object of the VCS adapter, stored as checkouts[].options.
@@ -236,6 +237,7 @@ opt_vcs=""
 opt_url=""
 opt_options=""
 opt_path=""
+opt_worktrees=()
 opt_from=""
 opt_to=""
 opt_left=""
@@ -273,6 +275,7 @@ command_options() {
     "project checkout adopt") echo "--path --vcs --url" ;;
     "project checkout remove") echo "--path --keep-files" ;;
     "project checkout sync") echo "--path --force --allow --dry-run" ;;
+    "project hook") echo "--worktree" ;;
     "project status") echo "--side" ;;
     "project diff"|"project merge") echo "--left --right --config-strategy --files-strategy" ;;
     "project handoff") echo "--from --to --dry-run --allow" ;;
@@ -308,7 +311,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
@@ -328,6 +331,7 @@ while [[ $# -gt 0 ]]; do
         --url) opt_url="$2" ;;
         --options) opt_options="$2" ;;
         --path) opt_path="$2" ;;
+        --worktree) opt_worktrees+=("$2") ;;
         --from) opt_from="$2" ;;
         --to) opt_to="$2" ;;
         --left) opt_left="$2" ;;
@@ -441,7 +445,7 @@ case "$command_key" in
   "project port-forward") expect_project_args 1; cmd_project_port_forward "$opt_project" "${args[@]}" ;;
   "project logs") expect_project_args 0 0; cmd_project_logs "$opt_project" ;;
   "project proxy") expect_project_args 0 0; cmd_project_proxy "$opt_project" ;;
-  "project hook") expect_project_args 1; cmd_project_hook "${args[0]}" "$opt_project" "${args[@]:1}" ;;
+  "project hook") expect_project_args 1 1; cmd_project_hook "${args[0]}" "$opt_project" ${opt_worktrees[@]+"${opt_worktrees[@]}"} ;;
   "project ssh-identity rotate") expect_project_args 0 0; cmd_project_ssh_identity_rotate "$opt_project" ;;
   "project ssh-identity set") expect_project_args 1 1; cmd_project_ssh_identity_set "$opt_project" "${args[0]}" ;;
   "project ssh-identity show") expect_project_args 0 0; cmd_project_ssh_identity_show "$opt_project" ;;

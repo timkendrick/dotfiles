@@ -57,6 +57,7 @@ _dev_command_options() {
     "project checkout adopt") print -- --path --vcs --url ;;
     "project checkout remove") print -- --path --keep-files ;;
     "project checkout sync") print -- --path --force --allow --dry-run ;;
+    "project hook") print -- --worktree ;;
     "project status") print -- --side ;;
     "project diff"|"project merge") print -- --left --right --config-strategy --files-strategy ;;
     "project handoff") print -- --from --to --dry-run --allow ;;
@@ -72,7 +73,7 @@ _dev() {
   local index
   for (( index = 2; index < CURRENT; index++ )); do
     case "$words[index]" in
-      --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+      --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
         (( index++ ))
         ;;
       -*) ;;
@@ -88,7 +89,7 @@ _dev() {
     --config-strategy|--files-strategy) _dev_executables merge-strategies strategy; return ;;
     --container) _values container dev buildkitd prepare-volumes; return ;;
     --allow) _values -s , kind unpushed dirty conflicts divergent external-worktree target-loss checkout-removal rename; return ;;
-    --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path) return ;;
+    --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree) return ;;
   esac
 
   local -a commands

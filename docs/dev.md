@@ -348,8 +348,8 @@ The hooks run with bash, with the env vars of the project container, including t
 Run the hooks by hand:
 
 ```bash
-dev project hook sync --project grfn               # all worktrees, then the project hook
-dev project hook sync --project grfn grfn-feat     # only the listed worktrees (paths relative to the project root)
+dev project hook sync --project grfn                         # all worktrees, then the project hook
+dev project hook sync --project grfn --worktree grfn-feat    # only the listed worktrees (paths relative to the project root)
 ```
 
 `checkout add` runs the checkout sync hook in the new worktree. It does not run the project sync hook.

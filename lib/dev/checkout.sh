@@ -62,17 +62,17 @@ run_sync_hooks() {
   local trigger="$4"
   local worktrees_file="$5"
   [[ -s "$worktrees_file" ]] || return 0
-  local args=() worktrees=() checkout worktree hook
+  local args=() worktree_options="" checkout worktree hook
   while IFS="$US" read -r -d "$RS" checkout worktree; do
     [[ -n "$worktree" ]] || continue
-    worktrees+=("$worktree")
+    worktree_options+=" --worktree $worktree"
     hook="$(checkout_hook "$definition" "$checkout")"
     [[ -z "$hook" ]] || args+=("$worktree" "$hook")
   done <"$worktrees_file"
   if ! endpoint_exec "$endpoint" run-hooks "$(endpoint_root "$endpoint")" "$trigger" "$(project_hook "$definition")" \
     ${args[@]+"${args[@]}"}; then
     log "Error: a sync hook failed on $(endpoint_label "$endpoint"). Run it again with:"
-    log "  dev project hook sync --project $name ${worktrees[*]}"
+    log "  dev project hook sync --project $name$worktree_options"
     return 1
   fi
 }
