@@ -23,15 +23,16 @@ Each user gets a namespace named after the user (e.g. `tkendrick`). Use `--names
 
 ## Quick start
 
-Build the image in the cluster, create a project, and start its container:
+Set up the namespace, build the image in the cluster, create a project, and start its container:
 
 ```bash
-dev image build --node <node>
+dev namespace setup --engine buildkit --node <node>
+dev image build
 dev project create --project grfn --storage 50Gi
 dev project start --project grfn
 ```
 
-Pass `--node` on the first build only. It is required only when the cluster has more than one node. All the pods run on this node. Later commands read the node from the namespace settings.
+`dev namespace setup` stores the namespace settings and starts the registry. The other commands refuse to run until the setup is done. `--node` is required only when the cluster has more than one node. All the pods run on this node. See [Namespace setup](#namespace-setup).
 
 `dev image build` removes the BuildKit builder pod after the build. Use `--retain-builder` to keep it for debugging.
 
@@ -779,7 +780,7 @@ dev namespace backup create                # write ./dev-backup-<namespace>-<con
 dev namespace backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
 ```
 
-`dev namespace backup restore` replaces the state volume and these Secrets. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
+`dev namespace backup restore` replaces the state volume and these Secrets. The target namespace must be set up. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
 
 A project backup holds a snapshot of one stopped project replica:
 
@@ -802,15 +803,37 @@ A project backup does not hold the checkouts. They must be pushed: `create` runs
 
 The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests` and a `files/` directory.
 
+## Namespace setup
+
+Run `dev namespace setup` once for each namespace before the other commands:
+
+```bash
+dev namespace setup --engine buildkit|docker [--node <node>] [--registry-port <port>]
+```
+
+The setup does these steps:
+
+1. Check that the namespace has no `dev-settings` ConfigMap, `registry` Deployment or `registry` Service that `dev` did not create. The setup refuses otherwise, and changes nothing.
+2. Create the namespace if it does not exist. Other resources in the namespace stay.
+3. Store the engine, the node, the registry port and the user name in the `dev-settings` ConfigMap.
+4. Start the registry.
+
+The first setup requires `--engine`. `--node` is required when the cluster has more than one node. `--registry-port` defaults to 5000.
+
+Run the setup again to change the engine. Omitted options keep their stored values. The node and the registry port are fixed after the first setup. To change them, run `dev namespace destroy` and then the setup again.
+
+A running project container keeps its engine until it restarts. The setup prints the `dev project restart` commands that apply a new engine.
+
 ## Namespace commands
 
 ```bash
+dev namespace setup     # store the settings and start the registry
 dev namespace status    # settings, projects, state volume and registry tags
 dev namespace reset     # delete all projects, the state volume, and the env and plugin secrets
 dev namespace destroy   # also delete the registry and the settings
 ```
 
-Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry and the settings. Both commands delete the SSH keys of the projects together with the projects.
+Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry and the settings. `dev namespace destroy` deletes only the registry that `dev` created. Both commands delete the SSH keys of the projects together with the projects.
 
 `dev namespace reset` and `dev namespace destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 
@@ -829,7 +852,7 @@ docker buildx build --tag "$DEV_REGISTRY_PUSH/app:1.0" --push .
 
 Pods that use these images must run on the same node as the registry.
 
-The registry keeps its images in temporary storage. A registry restart loses the images. Run `dev image build` again to restore them. Print the registry logs with `dev registry logs [--follow]`.
+The registry keeps its images in temporary storage. A registry restart loses the images. Run `dev image build` again to restore them. `dev namespace setup` applies changes to the registry manifests. Print the registry logs with `dev registry logs [--follow]`.
 
 ### Prune old dev images
 

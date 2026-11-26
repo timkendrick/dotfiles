@@ -40,7 +40,8 @@ _dev_command_options() {
     "project "*) print -n -- '--project ' ;;
   esac
   case "$1" in
-    "image build") print -- --node --registry-port --retain-builder --prune ;;
+    "image build") print -- --retain-builder --prune ;;
+    "namespace setup") print -- --engine --node --registry-port ;;
     "image prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
     "namespace reset"|"namespace destroy") print -- --yes ;;
@@ -51,11 +52,11 @@ _dev_command_options() {
     "project env get"|"project env set"|"project env unset") print -- --key ;;
     "project env import") print -- --replace ;;
     "namespace backup create") print -- --overwrite ;;
-    "namespace backup restore") print -- --force --yes --node ;;
+    "namespace backup restore") print -- --force --yes ;;
     "project create") print -- --storage --template --ssh-authorized-key ;;
     "project edit") print -- --yes ;;
     "project delete") print -- --keep-volume --yes ;;
-    "project start") print -- --ssh-port --node --registry-port ;;
+    "project start") print -- --ssh-port ;;
     "project port-forward") print -- --address ;;
     "project logs") print -- --container --follow ;;
     "project checkout add") print -- --path --vcs --url --options --overwrite ;;
@@ -79,7 +80,7 @@ _dev() {
   local index
   for (( index = 2; index < CURRENT; index++ )); do
     case "$words[index]" in
-      --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+      --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
         (( index++ ))
         ;;
       -*) ;;
@@ -93,7 +94,8 @@ _dev() {
     --project) _dev_projects; return ;;
     --vcs) _dev_executables vcs-adapters 'VCS adapter'; return ;;
     --config-strategy|--files-strategy) _dev_executables merge-strategies strategy; return ;;
-    --container) _values container dev buildkitd prepare-volumes; return ;;
+    --container) _values container dev buildkitd dockerd prepare-volumes; return ;;
+    --engine) _values engine buildkit docker; return ;;
     --allow) _values -s , kind unpushed dirty conflicts divergent external-worktree target-loss checkout-removal rename; return ;;
     --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret) return ;;
   esac
@@ -113,7 +115,7 @@ _dev() {
     1)
       case "$positionals[1]" in
         image) commands=(build prune) ;;
-        namespace) commands=(status reset destroy env config state backup) ;;
+        namespace) commands=(setup status reset destroy env config state backup) ;;
         registry) commands=(logs) ;;
         project) commands=(create list show edit delete start stop restart shell port-forward logs proxy env hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
       esac

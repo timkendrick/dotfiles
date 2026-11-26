@@ -17,14 +17,13 @@ A project has its own volume (~/projects/<name>), env vars, secrets, checkouts a
 All project containers of a namespace share the state volume, which holds the persisted
 subdirectories of ~/.local/state. The rest of the home directory resets when a container restarts.
 
-Each dev container is an Ubuntu image with the dotfiles installed, an SSH server and a BuildKit
-sidecar. Images are stored in a registry in the same namespace. All pods run on the same node.
+Each dev container is an Ubuntu image with the dotfiles installed, an SSH server and a container
+engine sidecar. Images are stored in a registry in the same namespace. All pods run on the same node.
+
+Run "namespace setup" once per namespace before the other commands.
 
 Image commands:
   image build [options]      Build the dev container image in the cluster and push it to the registry
-      --node <name>            Node to run all pods on. Required for the first build,
-                               unless the cluster has one node.
-      --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
       --retain-builder         Keep the BuildKit builder pod after the build, for debugging
       --prune                  After the build, remove the older dev images from the registry
   image prune [--dry-run]    Remove the dev images from the registry, except the image of the last build
@@ -33,6 +32,16 @@ Image commands:
   registry logs [--follow]   Print the logs of the registry
 
 Namespace commands:
+  namespace setup [options]  Create the namespace (if needed), store its settings and start the registry.
+                             Run it again to change the engine. The node and the registry port are fixed
+                             after the first setup.
+      --engine <engine>        Container engine sidecar of the project containers. Required for the
+                               first setup.
+                                 buildkit: BuildKit builds images. No Docker daemon runs.
+                                 docker: a Docker daemon builds and runs images. Code in the project
+                                   container gets root access to the node.
+      --node <name>            Node to run all pods on. Required unless the cluster has one node.
+      --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
   namespace status           Show the settings, the projects, the state volume and the registry tags
   namespace reset [--yes]    Delete all projects, the state volume, and the env and plugin secrets.
                              Mounted secrets are deleted only if dev created them.
@@ -100,7 +109,6 @@ Project commands:
                              Start the project container, or apply changed settings to it
       --ssh-port <port>        Expose the SSH server on <port> through a LoadBalancer service.
                                Set to 0 to remove the service.
-      --node, --registry-port  Same as for image build
   project stop --project <name>
                              Stop the project container. The volume and the config remain.
   project restart --project <name>
@@ -176,7 +184,7 @@ Global options:
 A side names a replica as <context>[/<namespace>]. The namespace defaults to the namespace of the
 global options.
 
-The settings of each namespace (node, registry port, image tag, mounted secrets, SSH ports) are
+The settings of each namespace (engine, node, registry port, image tag, mounted secrets, SSH ports) are
 stored in the $SETTINGS_CONFIGMAP ConfigMap, so later commands only need --kubeconfig, --context and
 --namespace.
 
@@ -228,6 +236,7 @@ kubeconfig=""
 context=""
 namespace=""
 namespace_from_option=false
+opt_engine=""
 opt_node=""
 opt_registry_port=""
 opt_retain_builder=false
@@ -276,7 +285,8 @@ command_options() {
     "project "*) printf -- '--project ' ;;
   esac
   case "$1" in
-    "image build") echo "--node --registry-port --retain-builder --prune" ;;
+    "image build") echo "--retain-builder --prune" ;;
+    "namespace setup") echo "--engine --node --registry-port" ;;
     "image prune") echo "--dry-run" ;;
     "registry logs") echo "--follow" ;;
     "namespace reset"|"namespace destroy") echo "--yes" ;;
@@ -287,11 +297,11 @@ command_options() {
     "project env get"|"project env set"|"project env unset") echo "--key" ;;
     "project env import") echo "--replace" ;;
     "namespace backup create") echo "--overwrite" ;;
-    "namespace backup restore") echo "--force --yes --node" ;;
+    "namespace backup restore") echo "--force --yes" ;;
     "project create") echo "--storage --template --ssh-authorized-key" ;;
     "project edit") echo "--yes" ;;
     "project delete") echo "--keep-volume --yes" ;;
-    "project start") echo "--ssh-port --node --registry-port" ;;
+    "project start") echo "--ssh-port" ;;
     "project port-forward") echo "--address" ;;
     "project logs") echo "--container --follow" ;;
     "project checkout add") echo "--path --vcs --url --options --overwrite" ;;
@@ -341,12 +351,13 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+    --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
         --context) context="$2" ;;
         --namespace) namespace="$2"; namespace_from_option=true ;;
+        --engine) opt_engine="$2" ;;
         --node) opt_node="$2" ;;
         --registry-port) opt_registry_port="$2" ;;
         --ssh-authorized-key) opt_ssh_authorized_key="$2" ;;
@@ -412,8 +423,12 @@ for option in ${given_options[@]+"${given_options[@]}"}; do
   esac
 done
 case "$opt_container" in
-  dev|buildkitd|prepare-volumes) ;;
+  dev|buildkitd|dockerd|prepare-volumes) ;;
   *) die "unknown container: $opt_container" ;;
+esac
+case "$opt_engine" in
+  ""|buildkit|docker) ;;
+  *) die "unknown engine: $opt_engine (expected buildkit or docker)" ;;
 esac
 
 kube_args=()
@@ -451,12 +466,19 @@ expect_project_args() {
 
 if [[ "$command_key" != "project proxy" ]]; then
   load_settings
+  # Commands that select sides check each side, and project status checks its side itself
+  case "$command_key" in
+    "namespace setup"|"namespace status"|"namespace reset"|"namespace destroy") ;;
+    "namespace state "*|"project diff"|"project merge"|"project handoff"|"project status") ;;
+    *) require_setup ;;
+  esac
 fi
 
 case "$command_key" in
   "image build") expect_args 0 0; cmd_build ;;
   "image prune") expect_args 0 0; cmd_image_prune ;;
   "registry logs") expect_args 0 0; cmd_registry_logs ;;
+  "namespace setup") expect_args 0 0; cmd_namespace_setup ;;
   "namespace status") expect_args 0 0; cmd_namespace_status ;;
   "namespace reset") expect_args 0 0; cmd_namespace_reset ;;
   "namespace destroy") expect_args 0 0; cmd_namespace_destroy ;;

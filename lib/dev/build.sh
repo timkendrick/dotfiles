@@ -41,11 +41,6 @@ write_build_context() {
 }
 
 cmd_build() {
-  resolve_placement
-  ensure_namespace
-  save_settings
-  ensure_registry
-
   local node arch tag image builder
   node="$(setting node)"
   arch="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get node "$node" --output "jsonpath={.metadata.labels.kubernetes\.io/arch}")"

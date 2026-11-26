@@ -253,6 +253,7 @@ select_side() {
   [[ -n "$kubeconfig" ]] && kube_args+=(--kubeconfig "$kubeconfig")
   kube_args+=(--context "$context")
   load_settings
+  require_setup
 }
 
 # Print the name of the current side
@@ -265,7 +266,6 @@ current_side() {
 # ---------------------------------------------------------------------------
 
 settings_json='{}'
-username=""
 
 load_settings() {
   settings_json="$(kube get configmap "$SETTINGS_CONFIGMAP" --output json 2>/dev/null | jq '.data // {}')" || settings_json='{}'
@@ -296,33 +296,9 @@ save_settings() {
     }' | kube apply --filename - >/dev/null
 }
 
-# Resolve the node, registry port and user name from the options, the stored settings and the cluster
-resolve_placement() {
-  local node="$opt_node"
-  if [[ -z "$node" ]]; then
-    node="$(setting node)"
-  fi
-  if [[ -z "$node" ]]; then
-    local nodes
-    nodes="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get nodes --output name)"
-    if [[ "$(printf '%s\n' "$nodes" | grep -c .)" -ne 1 ]]; then
-      die "the cluster has several nodes: select one with --node <name>"
-    fi
-    node="${nodes#node/}"
-  fi
-  local port="$opt_registry_port"
-  if [[ -z "$port" ]]; then
-    port="$(setting registry-port)"
-  fi
-  port="${port:-$DEFAULT_REGISTRY_PORT}"
-  [[ "$port" =~ ^[0-9]+$ ]] || die "invalid registry port: $port"
-  username="$(setting username)"
-  if [[ -z "$username" ]]; then
-    username="$(dns_label "$(whoami)")"
-  fi
-  set_setting node "$node"
-  set_setting registry-port "$port"
-  set_setting username "$username"
+# Exit with an error unless "dev namespace setup" stored the settings of the namespace
+require_setup() {
+  [[ -n "$(setting engine)" ]] || die "namespace $namespace of $(resolve_context) is not set up: run \"dev namespace setup\""
 }
 
 # Exit with an error unless the namespace has a built image

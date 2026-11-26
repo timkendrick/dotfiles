@@ -51,6 +51,7 @@ setup_project_status() {
   opt_side=""
   stub_running=false
   mkdir -p root
+  require_setup() { :; }
   require_project() { :; }
   project_document() { printf 'project:\n  checkouts: []\nfiles:\n  - pattern: notes/**\n    strategy: left\n'; }
   project_running() { [[ "$stub_running" == true ]]; }

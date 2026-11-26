@@ -1,0 +1,103 @@
+# shellcheck shell=bash
+# Tests of the namespace setup
+
+# Replace the cluster calls of cmd_namespace_setup with stubs
+# Usage: stub_namespace_setup <settings-json>
+# The save_settings stub writes the settings to saved-settings.json.
+# shellcheck disable=SC2034,SC2329
+stub_namespace_setup() {
+  settings_json="$1"
+  stub_clashes=""
+  stub_running=""
+  opt_engine=""
+  opt_node=""
+  opt_registry_port=""
+  kubeconfig=""
+  context=""
+  namespace_from_option=false
+  namespace=ns
+  kube_args=()
+  kubectl() { echo node/only-node; }
+  resolve_context() { echo ctx; }
+  resource_exists() { [[ " $stub_clashes " == *" $1 "* ]]; }
+  is_dev_resource() { return 1; }
+  ensure_namespace() { :; }
+  ensure_registry() { :; }
+  save_settings() { echo "$settings_json" >saved-settings.json; }
+  running_projects() { [[ -z "$stub_running" ]] || printf '%s\n' "$stub_running"; }
+  whoami() { echo Tk; }
+}
+
+saved_setting() {
+  jq --raw-output --arg key "$1" '.[$key] // empty' saved-settings.json
+}
+
+test_namespace_setup_first() {
+  stub_namespace_setup '{}'
+  opt_engine=docker
+  cmd_namespace_setup 2>/dev/null
+  assert_eq docker "$(saved_setting engine)"
+  assert_eq only-node "$(saved_setting node)"
+  assert_eq "$DEFAULT_REGISTRY_PORT" "$(saved_setting registry-port)"
+  assert_eq tk "$(saved_setting username)"
+}
+
+test_namespace_setup_requires_engine_first() {
+  stub_namespace_setup '{}'
+  assert_status 1 cmd_namespace_setup
+  stub_namespace_setup '{"node": "n1", "registry-port": "5000", "username": "tk"}'
+  assert_status 1 cmd_namespace_setup
+}
+
+test_namespace_setup_keeps_existing_placement() {
+  stub_namespace_setup '{"node": "n1", "registry-port": "6000", "username": "me"}'
+  opt_engine=buildkit
+  cmd_namespace_setup 2>/dev/null
+  assert_eq buildkit "$(saved_setting engine)"
+  assert_eq n1 "$(saved_setting node)"
+  assert_eq 6000 "$(saved_setting registry-port)"
+  assert_eq me "$(saved_setting username)"
+}
+
+test_namespace_setup_fixed_node_and_port() {
+  stub_namespace_setup '{"engine": "buildkit", "node": "n1", "registry-port": "5000", "username": "tk"}'
+  opt_node=n2
+  assert_status 1 cmd_namespace_setup
+  opt_node=n1
+  opt_registry_port=6000
+  assert_status 1 cmd_namespace_setup
+  opt_registry_port=5000
+  assert_status 0 cmd_namespace_setup
+}
+
+test_namespace_setup_engine_change() {
+  stub_namespace_setup '{"engine": "buildkit", "node": "n1", "registry-port": "5000", "username": "tk"}'
+  stub_running=$'a\nb'
+  opt_engine=docker
+  local output
+  output="$(cmd_namespace_setup 2>&1)"
+  assert_eq docker "$(saved_setting engine)"
+  assert_contains "$output" "dev project restart --project a"
+  assert_contains "$output" "dev project restart --project b"
+  settings_json="$(cat saved-settings.json)"
+  output="$(cmd_namespace_setup 2>&1)"
+  assert_not_contains "$output" "dev project restart"
+}
+
+test_namespace_setup_name_clashes() {
+  stub_namespace_setup '{}'
+  opt_engine=docker
+  stub_clashes="deployment/registry"
+  local output status=0
+  output="$(cmd_namespace_setup 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_contains "$output" "deployment/registry"
+  [[ ! -e saved-settings.json ]] || fail "the setup saved the settings"
+}
+
+test_namespace_require_setup() {
+  stub_namespace_setup '{"node": "n1"}'
+  assert_status 1 require_setup
+  stub_namespace_setup '{"engine": "docker"}'
+  assert_status 0 require_setup
+}

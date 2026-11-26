@@ -184,7 +184,11 @@ lost_file_rows() {
 
 cmd_project_status() {
   local name="$1"
-  [[ -z "$opt_side" ]] || select_side "$opt_side"
+  if [[ -n "$opt_side" ]]; then
+    select_side "$opt_side"
+  else
+    require_setup
+  fi
   require_project "$name"
   init_refusals
   local label document definition files endpoint
@@ -494,7 +498,6 @@ write_project_target() {
   local name="$1"
   local files_endpoint="$2"
   local trigger="$3"
-  ensure_namespace
   log "Writing the config and the secrets of $name to $(current_side)"
   write_project_config "$name" "$source_document"
   write_project_secret "$name" "$source_secret"

@@ -397,7 +397,6 @@ cmd_project_create() {
     authorized_key="$(read_public_key_file "$authorized_key_path")"
   fi
 
-  ensure_namespace
   log "Creating project $name with a $opt_storage volume"
   create_project_volume "$name" "$opt_storage"
   write_project_config "$name" "$document"
@@ -605,7 +604,6 @@ cmd_project_delete() {
 cmd_project_start() {
   local name="$1"
   require_project "$name"
-  resolve_placement
   require_image
   if [[ -n "$opt_ssh_port" ]]; then
     [[ "$opt_ssh_port" =~ ^[0-9]+$ ]] || die "invalid SSH port: $opt_ssh_port"
@@ -616,9 +614,7 @@ cmd_project_start() {
   validate_project_document "$name" "$document"
   [[ -n "$(project_volume_size "$name")" ]] || die "project $name has no volume $(project_resource "$name")"
 
-  ensure_namespace
   save_settings
-  ensure_registry
   local tag
   tag="$(setting image-tag)"
   if ! registry_tags | grep -qxF "$tag"; then

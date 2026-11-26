@@ -98,7 +98,6 @@ cmd_namespace_backup_create() {
   local path="${1:-$(default_backup_path "$namespace")}"
   check_backup_path "$path"
   resource_exists persistentvolumeclaim "$STATE_PVC" || die "namespace $namespace has no state volume"
-  resolve_placement
   ensure_work_dir
   local archive_dir="$work_dir/archive"
   mkdir -p "$archive_dir/secrets"
@@ -154,10 +153,7 @@ cmd_namespace_backup_restore() {
   if [[ -n "$running" && "$opt_force" == false ]]; then
     die "project containers run ($running): stop them, or use --force to stop them and start them again after the restore"
   fi
-  resolve_placement
   confirm_deletion "This will permanently replace the state volume and the namespace secrets of $namespace"
-  ensure_namespace
-  save_settings
 
   local name
   for name in $running; do

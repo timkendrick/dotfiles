@@ -1,8 +1,71 @@
 # shellcheck shell=bash
-# Namespace status, reset and destroy
+# Namespace setup, status, reset and destroy
+
+# Print the only node of the cluster, or exit with an error if the cluster has several nodes
+single_node() {
+  local nodes
+  nodes="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get nodes --output name)"
+  [[ "$(printf '%s\n' "$nodes" | grep -c .)" -eq 1 ]] || die "the cluster has several nodes: select one with --node <name>"
+  echo "${nodes#node/}"
+}
+
+# Exit with an error if the namespace has resources that dev did not create, with the names that setup uses
+check_setup_name_clashes() {
+  local clashes=() resource
+  for resource in "configmap/$SETTINGS_CONFIGMAP" deployment/registry service/registry; do
+    if resource_exists "$resource" && ! is_dev_resource "$resource"; then
+      clashes+=("$resource")
+    fi
+  done
+  [[ ${#clashes[@]} -eq 0 ]] || die "namespace $namespace has resources that dev did not create: ${clashes[*]}"
+}
+
+cmd_namespace_setup() {
+  check_setup_name_clashes
+  local previous_engine node port engine username
+  previous_engine="$(setting engine)"
+  node="$(setting node)"
+  if [[ -n "$node" && -n "$opt_node" && "$opt_node" != "$node" ]]; then
+    die "namespace $namespace runs on node $node: run \"dev namespace destroy\" before a setup on another node"
+  fi
+  [[ -n "$node" ]] || node="$opt_node"
+  [[ -n "$node" ]] || node="$(single_node)"
+  port="$(setting registry-port)"
+  if [[ -n "$port" && -n "$opt_registry_port" && "$opt_registry_port" != "$port" ]]; then
+    die "the registry of namespace $namespace listens on port $port: run \"dev namespace destroy\" before a setup with another port"
+  fi
+  [[ -n "$port" ]] || port="${opt_registry_port:-$DEFAULT_REGISTRY_PORT}"
+  [[ "$port" =~ ^[0-9]+$ ]] || die "invalid registry port: $port"
+  engine="${opt_engine:-$previous_engine}"
+  [[ -n "$engine" ]] || die "the first setup of namespace $namespace requires --engine buildkit|docker"
+  username="$(setting username)"
+  [[ -n "$username" ]] || username="$(dns_label "$(whoami)")"
+
+  ensure_namespace
+  set_setting engine "$engine"
+  set_setting node "$node"
+  set_setting registry-port "$port"
+  set_setting username "$username"
+  save_settings
+  ensure_registry
+  log "Namespace $namespace runs on node $node with the $engine engine"
+
+  [[ "$engine" != "$previous_engine" ]] || return 0
+  local running
+  running="$(running_projects)"
+  [[ -n "$running" ]] || return 0
+  log "Restart the running project containers to apply the engine:"
+  local name
+  for name in $running; do
+    log "  dev project restart --project $name$(global_options_hint)"
+  done
+}
 
 cmd_namespace_status() {
+  local engine
+  engine="$(setting engine)"
   echo "Namespace:      $namespace"
+  echo "Engine:         ${engine:-(not set up)}"
   echo "Node:           $(setting node)"
   echo "Registry:       push to $(registry_push_host), pull from $(registry_pull_host)"
   echo "Image tag:      $(setting image-tag)"
@@ -55,7 +118,7 @@ remove_user_data() {
 
 remove_infrastructure() {
   log "Deleting the registry and the settings"
-  kube delete deployment/registry service/registry --ignore-not-found --wait >&2
+  kube delete deployments,services --selector "$PART_OF_LABEL,app.kubernetes.io/component=registry" --wait >&2
   kube delete configmap --selector "$PART_OF_LABEL" >&2
 }
 

@@ -101,10 +101,11 @@ For example, with `HOME=/home/me`:
 
 ## Dev container
 
-Build the dev container image in the current `kubectl` cluster:
+Set up the namespace and build the dev container image in the current `kubectl` cluster:
 
 ```bash
-dev image build --node <node>
+dev namespace setup --engine buildkit --node <node>
+dev image build
 ```
 
 Persist local hidden env files to the dev containers:
