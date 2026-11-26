@@ -44,10 +44,12 @@ _dev_command_options() {
     "image prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
     "namespace reset"|"namespace destroy") print -- --yes ;;
-    "env list"|"env edit") print -- --secret --project ;;
-    "env get"|"env set"|"env unset") print -- --secret --project --key ;;
-    "env import") print -- --secret --project --replace ;;
-    "env mount"|"env unmount") print -- --existing-secret ;;
+    "namespace env list"|"namespace env edit") print -- --secret ;;
+    "namespace env get"|"namespace env set"|"namespace env unset") print -- --secret --key ;;
+    "namespace env import") print -- --secret --replace ;;
+    "namespace env mount"|"namespace env unmount") print -- --existing-secret ;;
+    "project env get"|"project env set"|"project env unset") print -- --key ;;
+    "project env import") print -- --replace ;;
     "namespace backup create") print -- --overwrite ;;
     "namespace backup restore") print -- --force --yes --node ;;
     "project create") print -- --storage --template --ssh-authorized-key ;;
@@ -102,8 +104,7 @@ _dev() {
       commands=(
         'image:build and prune the image'
         'registry:show the registry logs'
-        'namespace:show, reset, destroy or back up the namespace'
-        'env:manage the env var secrets'
+        'namespace:manage the namespace, its env var secrets and its backups'
         'plugins:manage the install plugins'
         'project:manage projects'
         'state:sync the shared state'
@@ -114,11 +115,10 @@ _dev() {
     1)
       case "$positionals[1]" in
         image) commands=(build prune) ;;
-        namespace) commands=(status reset destroy backup) ;;
+        namespace) commands=(status reset destroy env backup) ;;
         registry) commands=(logs) ;;
-        env) commands=(list get set unset import edit mount unmount) ;;
         plugins) commands=(sync list reset) ;;
-        project) commands=(create list show edit delete start stop restart shell port-forward logs proxy hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
+        project) commands=(create list show edit delete start stop restart shell port-forward logs proxy env hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
         state) commands=(diff merge handoff) ;;
       esac
       if (( ${#commands} )); then
@@ -130,25 +130,27 @@ _dev() {
       case "$positionals[1] $positionals[2]" in
         "project checkout") _values subcommand add adopt remove list; return ;;
         "project backup"|"namespace backup") _values subcommand create restore; return ;;
+        "namespace env") _values subcommand list get set unset import edit mount unmount; return ;;
+        "project env") _values subcommand list get set unset import edit; return ;;
         "project ssh-identity") _values subcommand rotate set show; return ;;
         "project ssh-authorized-key") _values subcommand add remove list; return ;;
         "project hook") _values hook sync; return ;;
-        "plugins sync"|"env import") _files; return ;;
+        "plugins sync") _files; return ;;
       esac
       ;;
   esac
 
   local key="${(j: :)positionals[1,3]}"
   case "$positionals[1]" in
-    project) [[ "$positionals[2]" == (checkout|backup|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
-    namespace) [[ "$positionals[2]" == backup ]] || key="${(j: :)positionals[1,2]}" ;;
+    project) [[ "$positionals[2]" == (checkout|backup|env|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
+    namespace) [[ "$positionals[2]" == (backup|env) ]] || key="${(j: :)positionals[1,2]}" ;;
     *) key="${(j: :)positionals[1,2]}" ;;
   esac
   local -a options
   options=(${=$(_dev_command_options "$key")} --kubeconfig --context --namespace --help)
   if [[ "$PREFIX" == -* ]]; then
     _describe 'option' options
-  elif [[ "$key" == (project|namespace)" backup "(create|restore) || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
+  elif [[ "$key" == (project|namespace)" backup "(create|restore) || "$key" == (project|namespace)" env import" || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
     _files
   fi
 }

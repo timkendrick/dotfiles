@@ -110,7 +110,7 @@ dev image build --node <node>
 Persist local hidden env files to the dev container:
 
 ```bash
-dev env import ./zsh-env/.*.env
+dev namespace env import ./zsh-env/.*.env
 ```
 
 Persist local hidden install plugins to the dev container:

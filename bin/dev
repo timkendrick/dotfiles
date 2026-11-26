@@ -38,8 +38,9 @@ Namespace commands:
                              Mounted secrets are deleted only if dev created them.
   namespace destroy [--yes]  Delete everything that reset deletes, plus the registry, the settings
                              and the SSH host entries
-  env <subcommand> [--secret <name> | --project <name>]
-                             Manage the secrets that provide env vars to the project containers
+  namespace env <subcommand> [--secret <name>]
+                             Manage the namespace secrets that provide env vars to the project
+                             containers
       list                     List the mounted secrets and their keys (values are not shown)
       get --key <key>          Print the value of a key
       set --key <key>          Set a key to a value read from a hidden prompt or from stdin
@@ -55,8 +56,6 @@ Namespace commands:
                                Unmount a secret
       --secret <name>          Secret to manage (default: $DEFAULT_ENV_SECRET). Not for mount and
                                unmount.
-      --project <name>         Manage the project secret ${PROJECT_PREFIX}<name>-secrets. Not for
-                               mount and unmount.
   plugins <subcommand>       Manage the install plugins that the project containers run when they start
       sync <file>...           Replace all plugin files in the $PLUGINS_SECRET secret with <file>...
       list                     List the plugin files
@@ -104,6 +103,11 @@ Project commands:
                              Print the logs of a container: dev (default), buildkitd or prepare-volumes
   project proxy --project <name>
                              Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
+  project env <subcommand> --project <name>
+                             Manage the project secret ${PROJECT_PREFIX}<name>-secrets, whose keys
+                             become env vars in the project containers
+      list, get, set, unset, import, edit
+                               Same as for namespace env
   project ssh-identity <subcommand> --project <name>
                              Manage the SSH key that the project containers use to connect to other
                              hosts (e.g. git remotes)
@@ -275,10 +279,12 @@ command_options() {
     "image prune") echo "--dry-run" ;;
     "registry logs") echo "--follow" ;;
     "namespace reset"|"namespace destroy") echo "--yes" ;;
-    "env list"|"env edit") echo "--secret --project" ;;
-    "env get"|"env set"|"env unset") echo "--secret --project --key" ;;
-    "env import") echo "--secret --project --replace" ;;
-    "env mount"|"env unmount") echo "--existing-secret" ;;
+    "namespace env list"|"namespace env edit") echo "--secret" ;;
+    "namespace env get"|"namespace env set"|"namespace env unset") echo "--secret --key" ;;
+    "namespace env import") echo "--secret --replace" ;;
+    "namespace env mount"|"namespace env unmount") echo "--existing-secret" ;;
+    "project env get"|"project env set"|"project env unset") echo "--key" ;;
+    "project env import") echo "--replace" ;;
     "namespace backup create") echo "--overwrite" ;;
     "namespace backup restore") echo "--force --yes --node" ;;
     "project create") echo "--storage --template --ssh-authorized-key" ;;
@@ -307,16 +313,16 @@ command_options() {
 # Print the number of leading positionals that name the command
 command_word_count() {
   case "${positionals[0]}" in
-    image|registry|env|plugins|state) echo 2 ;;
+    image|registry|plugins|state) echo 2 ;;
     namespace)
       case "${positionals[1]:-}" in
-        backup) echo 3 ;;
+        backup|env) echo 3 ;;
         *) echo 2 ;;
       esac
       ;;
     project)
       case "${positionals[1]:-}" in
-        backup|checkout|ssh-identity|ssh-authorized-key) echo 3 ;;
+        backup|checkout|env|ssh-identity|ssh-authorized-key) echo 3 ;;
         *) echo 2 ;;
       esac
       ;;
@@ -408,7 +414,6 @@ case "$opt_container" in
   dev|buildkitd|prepare-volumes) ;;
   *) die "unknown container: $opt_container" ;;
 esac
-[[ -z "$opt_secret" || -z "$opt_project" ]] || die "--secret and --project cannot be used together"
 
 kube_args=()
 [[ -n "$kubeconfig" ]] && kube_args+=(--kubeconfig "$kubeconfig")
@@ -454,7 +459,7 @@ case "$command_key" in
   "namespace status") expect_args 0 0; cmd_namespace_status ;;
   "namespace reset") expect_args 0 0; cmd_namespace_reset ;;
   "namespace destroy") expect_args 0 0; cmd_namespace_destroy ;;
-  "env "*) cmd_env "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
+  "namespace env "*) cmd_namespace_env "${positionals[2]}" ${args[@]+"${args[@]}"} ;;
   "plugins "*) cmd_plugins "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
   "namespace backup create") expect_args 0 1; cmd_namespace_backup_create ${args[@]+"${args[@]}"} ;;
   "namespace backup restore") expect_args 1 1; cmd_namespace_backup_restore "${args[0]}" ;;
@@ -502,6 +507,10 @@ case "$command_key" in
   "project merge") expect_project_args 0 0; cmd_project_merge "$opt_project" merge ;;
   "project handoff") expect_project_args 0 0; cmd_project_handoff "$opt_project" ;;
   "project backup create") expect_project_args 0 1; cmd_project_backup_create "$opt_project" ${args[@]+"${args[@]}"} ;;
+  "project env "*)
+    require_option "--project <name>" "$opt_project"
+    cmd_project_env "$opt_project" "${positionals[2]}" ${args[@]+"${args[@]}"}
+    ;;
   "project backup restore") expect_project_args 1 1; cmd_project_backup_restore "$opt_project" "${args[0]}" ;;
   "state diff") expect_args 0 0; cmd_state_merge diff ;;
   "state merge") expect_args 0 0; cmd_state_merge merge ;;

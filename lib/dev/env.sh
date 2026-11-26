@@ -117,7 +117,7 @@ cmd_env_edit() {
   data="$(secret_data "$opt_secret")"
   for key in $(jq --raw-output 'keys[]' <<<"$data"); do
     value="$(jq --raw-output --arg key "$key" '.[$key]' <<<"$data" | base64 --decode)"
-    [[ "$value" != *$'\n'* ]] || die "$key has a multi-line value: use \"dev env set --key $key\" instead"
+    [[ "$value" != *$'\n'* ]] || die "$key has a multi-line value: use \"$(env_set_command "$key")\" instead"
     printf '%s=%s\n' "$key" "$value" >>"$work_dir/env"
   done
   touch "$work_dir/env"
@@ -133,6 +133,18 @@ cmd_env_edit() {
   done <"$work_dir/edited"
   write_env_secret "$edited"
   log "Updated $opt_secret"
+}
+
+# Print the command that sets a key of the managed secret
+env_set_command() {
+  local key="$1"
+  if [[ -n "$opt_project" ]]; then
+    echo "dev project env set --project $opt_project --key $key"
+  elif [[ "$opt_secret" != "$DEFAULT_ENV_SECRET" ]]; then
+    echo "dev namespace env set --secret $opt_secret --key $key"
+  else
+    echo "dev namespace env set --key $key"
+  fi
 }
 
 cmd_env_mount() {
@@ -170,15 +182,11 @@ expect_one_key() {
   [[ ${#opt_keys[@]} -eq 1 ]] || usage_error "$command_key requires one --key <key>"
 }
 
-# Usage: cmd_env <action> [<argument>...]
-cmd_env() {
+# Run an env action on the managed secret
+# Usage: run_env_action <action> [<argument>...]
+run_env_action() {
   local action="$1"
   shift
-  if [[ -n "$opt_project" ]]; then
-    require_project "$opt_project"
-    opt_secret="$(project_secret "$opt_project")"
-  fi
-  opt_secret="${opt_secret:-$DEFAULT_ENV_SECRET}"
   case "$action" in
     list) expect_args 0 0; cmd_env_list ;;
     get) expect_args 0 0; expect_one_key; cmd_env_get "${opt_keys[0]}" ;;
@@ -190,6 +198,16 @@ cmd_env() {
       ;;
     import) expect_args 1; cmd_env_import "$@" ;;
     edit) expect_args 0 0; cmd_env_edit ;;
+    *) usage_error "Unknown command: $command_key" ;;
+  esac
+}
+
+# Usage: cmd_namespace_env <action> [<argument>...]
+cmd_namespace_env() {
+  local action="$1"
+  shift
+  opt_secret="${opt_secret:-$DEFAULT_ENV_SECRET}"
+  case "$action" in
     mount)
       expect_args 0 0; require_option "--existing-secret <name>" "$opt_existing_secret"
       cmd_env_mount "$opt_existing_secret"
@@ -198,7 +216,16 @@ cmd_env() {
       expect_args 0 0; require_option "--existing-secret <name>" "$opt_existing_secret"
       cmd_env_unmount "$opt_existing_secret"
       ;;
-    *) usage_error "Unknown env subcommand: $action" ;;
+    *) run_env_action "$action" "$@" ;;
   esac
+}
+
+# Usage: cmd_project_env <project> <action> [<argument>...]
+cmd_project_env() {
+  local name="$1"
+  shift
+  require_project "$name"
+  opt_secret="$(project_secret "$name")"
+  run_env_action "$@"
 }
 

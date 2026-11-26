@@ -129,7 +129,7 @@ Each project uses these resources, labeled `dev.project=<name>`:
 | --- | --- |
 | ConfigMap `dev-project-<name>` | Project config |
 | PersistentVolumeClaim `dev-project-<name>` | Project root |
-| Secret `dev-project-<name>-secrets` | Project secrets (see `dev env --project`) |
+| Secret `dev-project-<name>-secrets` | Project secrets (see `dev project env`) |
 | Secret `dev-project-<name>-ssh-identity` | SSH key that the project containers use to connect to other hosts (see [SSH keys](#ssh-keys)) |
 | Secret `dev-project-<name>-ssh-authorized-keys` | Public keys that may log in to the project containers (see [SSH keys](#ssh-keys)) |
 | Deployment `dev-project-<name>` | Project container |
@@ -369,24 +369,27 @@ SSH connections can also forward ports, for example `ssh -L 3000:localhost:3000 
 
 ## Environment variables and secrets
 
-`dev env` manages Kubernetes Secrets. Each key of a mounted Secret becomes an env var in new shells in the project containers.
+`dev namespace env` and `dev project env` manage Kubernetes Secrets. Each key of a mounted Secret becomes an env var in new shells in the project containers.
+
+- `dev namespace env` manages `dev-env` by default, or another Secret of the namespace with `--secret <name>`. It also mounts and unmounts Secrets in all project containers.
+- `dev project env` manages the project Secret `dev-project-<name>-secrets`.
 
 Every project container mounts these Secrets:
 
 - `dev-env`
-- the Secrets that `dev env mount` added
+- the Secrets that `dev namespace env mount` added
 - the project Secret `dev-project-<name>-secrets`
 - the Secrets in the `secrets` field of the project config
 
 ```bash
-dev env import zsh-env/.*.env                    # copy local .env files into dev-env
-dev env set --key GITLAB_TOKEN                   # prompt for the value (or read it from stdin)
-dev env list                                     # list the keys (not the values)
-dev env mount --existing-secret aws-credentials  # mount another Secret in all project containers
-dev env set --key API_KEY --project grfn         # set a key in the project Secret of grfn
+dev namespace env import zsh-env/.*.env                    # copy local .env files into dev-env
+dev namespace env set --key GITLAB_TOKEN                   # prompt for the value (or read it from stdin)
+dev namespace env list                                     # list the keys (not the values)
+dev namespace env mount --existing-secret aws-credentials  # mount another Secret in all project containers
+dev project env set --project grfn --key API_KEY           # set a key in the project Secret of grfn
 ```
 
-Changes to Secret values reach new shells in about a minute, without a restart. `dev env mount` and `dev env unmount` restart the running project containers. They do not accept `--project`: add the Secret to the `secrets` field of the project config instead.
+Changes to Secret values reach new shells in about a minute, without a restart. `dev namespace env mount` and `dev namespace env unmount` restart the running project containers. To mount a Secret in the containers of one project only, add it to the `secrets` field of the project config instead.
 
 ## SSH keys
 
@@ -672,7 +675,7 @@ A namespace backup holds the data that all projects share:
 
 - the state volume
 - the `dev-env` and `dev-plugins` Secrets
-- the Secrets that `dev env mount` added, and the list of mounted Secrets
+- the Secrets that `dev namespace env mount` added, and the list of mounted Secrets
 
 ```bash
 dev namespace backup create                # write ./dev-backup-<namespace>-<context>-<time>.tar.gz

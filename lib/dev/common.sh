@@ -264,7 +264,7 @@ dev_image() {
   echo "$(registry_pull_host)/dev:$(setting image-tag)"
 }
 
-# Print the space-separated names of the secrets that "dev env mount" added
+# Print the space-separated names of the secrets that "dev namespace env mount" added
 mounted_env_secrets() {
   setting env-secrets
 }
