@@ -209,3 +209,27 @@ files:
   assert_contains "$output" "+- pattern: b"
   assert_contains "$(show_records <"$refusals_file")" "config|files differs: use --files-strategy <strategy>|not-allowable"
 }
+
+test_config_resolve_project_document_keeps_key_comments() {
+  work_dir=""
+  opt_allow=""
+  init_refusals
+  opt_config_strategy=""
+  opt_files_strategy=concat-dedupe-left
+  local left right expected
+  left=$'# config\nproject: # definition\n  checkouts: []\n# rules\nfiles:\n  - pattern: a\n    strategy: left\n'
+  right=$'# config\nproject: # definition\n  checkouts: []\n# rules\nfiles:\n  - pattern: b\n    strategy: left\n'
+  expected="# config
+project: # definition
+  checkouts: []
+# rules
+files:
+  - pattern: a
+    strategy: left
+  - pattern: b
+    strategy: left"
+  assert_eq "$expected" "$(resolve_project_document "$left" "$right")" "identical comments remain"
+
+  right=$'# other\nproject:\n  checkouts: []\n# other rules\nfiles: # list\n  - pattern: b\n    strategy: left\n'
+  assert_eq "$expected" "$(resolve_project_document "$left" "$right")" "the comments of the left side win"
+}

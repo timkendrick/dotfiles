@@ -652,7 +652,7 @@ grfn/.env left
 
 dev turns the result back into a rule list with the same comment placement. `concat-dedupe-*` strategies drop duplicate lines, comment lines included. So a rule of the right side can lose a comment that equals a comment of the left side.
 
-A merge that resolves a differing key rebuilds the document from the resolved keys. Comments above the `project` and `files` keys themselves do not survive this.
+A merge that resolves a differing key rebuilds the document from the resolved keys. The rebuilt document gets the comments of the left document: the comment at the top, and the comments on the `project` and `files` keys.
 
 With "last matching rule wins", the order of concatenated rules matters. `concat-dedupe-left` places the left rules first, so the right rules win on overlapping patterns.
 

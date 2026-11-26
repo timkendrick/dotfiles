@@ -255,6 +255,7 @@ side_project_document() {
 }
 
 # Resolve the project documents of two replicas, and print the resolved document
+# The resolved document gets the comments of the left document and of its two keys.
 # Usage: resolve_project_document <left-document> <right-document>
 resolve_project_document() {
   local left="$1"
@@ -271,7 +272,7 @@ resolve_project_document() {
     "$(document_files_lines "$left")" "$(document_files_lines "$right")" \
     "$opt_files_strategy" --files-strategy files_rules_errors files_lines_to_yaml)"
   [[ ! -s "$refusals_file" ]] || return 0
-  assemble_document "$project_yaml" "$(files_lines_to_yaml "$files")"
+  apply_key_comments "$(assemble_document "$project_yaml" "$(files_lines_to_yaml "$files")")" "$(document_key_comments "$left")"
 }
 
 # Usage: cmd_project_merge <name> diff|merge

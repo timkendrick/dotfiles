@@ -115,6 +115,30 @@ assemble_document() {
   normalize_document "$(printf 'project:\n  %s\nfiles:\n  %s\n' "${project_yaml//$'\n'/$indent}" "${files_yaml//$'\n'/$indent}")"
 }
 
+# Print the comments of a project document and of its two keys as JSON
+document_key_comments() {
+  yq --output-format=json --indent=0 '{
+    "document": head_comment,
+    "project_head": (.project | key | head_comment),
+    "project_line": (.project | key | line_comment),
+    "files_head": (.files | key | head_comment),
+    "files_line": (.files | key | line_comment)
+  }' <<<"$1"
+}
+
+# Print a project document with the comments of document_key_comments
+# Usage: apply_key_comments <document> <comments>
+apply_key_comments() {
+  COMMENTS="$2" yq '
+    (strenv(COMMENTS) | from_json) as $comments
+    | . head_comment = $comments.document
+    | (.project | key) head_comment = $comments.project_head
+    | (.project | key) line_comment = $comments.project_line
+    | (.files | key) head_comment = $comments.files_head
+    | (.files | key) line_comment = $comments.files_line
+  ' <<<"$1"
+}
+
 # Print a project document in the layout of yq. The comments remain.
 normalize_document() {
   yq '.' <<<"$1"
