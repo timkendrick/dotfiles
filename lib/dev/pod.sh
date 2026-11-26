@@ -90,6 +90,20 @@ adapter() {
   "$ADAPTERS_PATH/$vcs" "$@"
 }
 
+# Run a VCS adapter, write its output to a new temporary file, and store the file path in a variable
+# Usage: capture_adapter <variable> <vcs> <subcommand> [<argument>...]
+capture_adapter() {
+  local variable="$1"
+  shift
+  local file
+  file="$(mktemp)"
+  if ! adapter "$@" >"$file"; then
+    rm -f "$file"
+    die "VCS adapter $1 failed: $2"
+  fi
+  printf -v "$variable" '%s' "$file"
+}
+
 real_dir() {
   (cd "$1" && pwd -P)
 }
@@ -173,22 +187,26 @@ cmd_clone() {
 cmd_remove_root_checkout() {
   local root="$1"
   local vcs="$2"
-  local real_root worktrees=() worktree
+  local real_root worktrees=() worktree output
   real_root="$(real_dir "$root")"
+  capture_adapter output "$vcs" worktrees "$root"
   while IFS= read -r worktree; do
     worktrees+=("$worktree")
-  done < <(adapter "$vcs" worktrees "$root" | tr '\0' '\n' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-)
+  done < <(tr '\0' '\n' <"$output" | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-)
+  rm -f "$output"
   local entry file directories
   for worktree in ${worktrees[@]+"${worktrees[@]}"}; do
     [[ "$worktree" == "$real_root" || "$worktree" == "$real_root"/* ]] || continue
     directories="$(mktemp)"
+    capture_adapter output "$vcs" files "$worktree"
     while IFS= read -r -d '' entry; do
       [[ "$entry" == T* ]] || continue
       file="$worktree/${entry#T}"
       [[ -f "$file" || -L "$file" ]] || continue
       rm -f "$file"
       dirname "$file" >>"$directories"
-    done < <(adapter "$vcs" files "$worktree")
+    done <"$output"
+    rm -f "$output"
     rm -rf "$worktree/.git" "$worktree/.jj"
     [[ "$worktree" == "$real_root" ]] || echo "$worktree" >>"$directories"
     local directory
@@ -221,8 +239,9 @@ print_worktrees() {
   local root="$1"
   local checkout="$2"
   local vcs="$3"
-  local real_root worktree
+  local real_root worktree output
   real_root="$(real_dir "$root")"
+  capture_adapter output "$vcs" worktrees "$root/$checkout"
   while IFS= read -r -d '' worktree; do
     if [[ "$worktree" == "$real_root" ]]; then
       printf '%s%s%s%s%s%s' "$checkout" "$US" . "$US" inside "$RS"
@@ -231,7 +250,8 @@ print_worktrees() {
     else
       printf '%s%s%s%s%s%s' "$checkout" "$US" "$worktree" "$US" outside "$RS"
     fi
-  done < <(adapter "$vcs" worktrees "$root/$checkout")
+  done <"$output"
+  rm -f "$output"
 }
 
 cmd_worktrees() {
@@ -239,15 +259,17 @@ cmd_worktrees() {
 }
 
 # Print the tab-separated findings of an adapter as "<checkout> US <kind> US <severity> US <detail> RS"
-# Usage: print_findings <checkout> <command>...
+# Usage: print_findings <checkout> <vcs> <subcommand> [<argument>...]
 print_findings() {
   local checkout="$1"
   shift
-  local kind severity detail
+  local kind severity detail output
+  capture_adapter output "$@"
   while IFS=$'\t' read -r kind severity detail; do
     [[ -n "$kind" ]] || continue
     printf '%s%s%s%s%s%s%s%s' "$checkout" "$US" "$kind" "$US" "$severity" "$US" "$detail" "$RS"
-  done < <("$@")
+  done <"$output"
+  rm -f "$output"
 }
 
 print_checks() {
@@ -255,7 +277,7 @@ print_checks() {
   local checkout="$2"
   local vcs="$3"
   local url="$4"
-  print_findings "$checkout" adapter "$vcs" check "$root/$checkout" "$url"
+  print_findings "$checkout" "$vcs" check "$root/$checkout" "$url"
 }
 
 cmd_checks() {
@@ -267,7 +289,9 @@ print_manifest() {
   local checkout="$2"
   local vcs="$3"
   local url="$4"
-  printf '%s%s%s%s' "$checkout" "$US" "$(adapter "$vcs" manifest "$root/$checkout" "$url")" "$RS"
+  local manifest
+  manifest="$(adapter "$vcs" manifest "$root/$checkout" "$url")" || die "VCS adapter $vcs failed: manifest"
+  printf '%s%s%s%s' "$checkout" "$US" "$manifest" "$RS"
 }
 
 cmd_manifests() {
@@ -296,7 +320,7 @@ cmd_remote_manifest() {
   local url="$4"
   local options="$5"
   local manifest
-  manifest="$(adapter "$vcs" remote-manifest "$root/$checkout" "$url" "$options")"
+  manifest="$(adapter "$vcs" remote-manifest "$root/$checkout" "$url" "$options")" || die "VCS adapter $vcs failed: remote-manifest"
   printf '%s%s%s%s' "$checkout" "$US" "$manifest" "$RS"
 }
 
@@ -322,7 +346,7 @@ cmd_check_restore() {
     local checkout="$1" vcs="$2" url="$3"
     shift 3
     if [[ -f "$manifests/$checkout/manifest" ]] && is_repository "$vcs" "$root/$checkout"; then
-      print_findings "$checkout" adapter "$vcs" check-restore "$root/$checkout" "$url" "$manifests/$checkout/manifest"
+      print_findings "$checkout" "$vcs" check-restore "$root/$checkout" "$url" "$manifests/$checkout/manifest"
     fi
   done
   rm -rf "$manifests"
@@ -344,14 +368,16 @@ cmd_restore() {
     [[ -f "$manifests/$path/manifest" ]] || continue
     cmd_ensure_checkout "$root" "$path" "$vcs" "$url" "$options"
     log "Restoring $path"
-    local worktree
+    local worktree output
+    capture_adapter output "$vcs" restore "$root/$path" "$url" "$manifests/$path/manifest" "$options"
     while IFS= read -r -d '' worktree; do
       if [[ "$worktree" == "$real_root" ]]; then
         printf '.%s' "$RS"
       elif [[ "$worktree" == "$real_root"/* ]]; then
         printf '%s%s' "${worktree#"$real_root"/}" "$RS"
       fi
-    done < <(adapter "$vcs" restore "$root/$path" "$url" "$manifests/$path/manifest" "$options")
+    done <"$output"
+    rm -f "$output"
   done
   rm -rf "$manifests"
 }
@@ -486,7 +512,8 @@ cmd_scan_project() {
       fi
       index=$((index + 2))
     done
-    local entry
+    local entry output
+    capture_adapter output "$vcs" files "$root/$worktree"
     while IFS= read -r -d '' entry; do
       if [[ "$entry" == T* ]]; then
         if [[ "$worktree" == . ]]; then
@@ -495,7 +522,8 @@ cmd_scan_project() {
           printf "%s/%s$RS" "$worktree" "${entry#T}"
         fi
       fi
-    done < <(adapter "$vcs" files "$root/$worktree") >>"$tracked"
+    done <"$output" >>"$tracked"
+    rm -f "$output"
   done <"$worktrees"
   (
     cd "$root"

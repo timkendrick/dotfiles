@@ -105,12 +105,15 @@ report_external_worktrees() {
   local definition="$2"
   local label="$3"
   local mode="$4"
+  ensure_work_dir
+  endpoint_worktrees "$endpoint" "$definition" >"$work_dir/external-worktrees" \
+    || die "cannot list the worktrees on $(endpoint_label "$endpoint")"
   local checkout worktree location
   while IFS="$US" read -r -d "$RS" checkout worktree location; do
     [[ "$location" == outside ]] || continue
     printf '  %-12s %s is outside the project root\n' "$checkout" "$worktree"
     [[ "$mode" == report ]] || add_refusal external-worktree "$label: $checkout: worktree $worktree is outside the project root"
-  done < <(endpoint_worktrees "$endpoint" "$definition")
+  done <"$work_dir/external-worktrees"
 }
 
 # ---------------------------------------------------------------------------
@@ -345,7 +348,8 @@ restore_checkouts() {
   call_with_lines endpoint_exec --stdin "$endpoint" restore "$(endpoint_root "$endpoint")" -- checkout_restore_args "$definition" \
     <"$manifests" >"$restored" || die "cannot restore the checkouts on $(endpoint_label "$endpoint")"
   : >"$changed"
-  endpoint_worktrees "$endpoint" "$definition" >"$work_dir/restored-worktrees"
+  endpoint_worktrees "$endpoint" "$definition" >"$work_dir/restored-worktrees" \
+    || die "cannot list the worktrees on $(endpoint_label "$endpoint")"
   local restored_worktree checkout worktree location
   while IFS= read -r -d "$RS" restored_worktree; do
     while IFS="$US" read -r -d "$RS" checkout worktree location; do

@@ -62,6 +62,22 @@ test_pod_worktrees_outside_root() {
   assert_not_contains "$output" missing
 }
 
+test_pod_adapter_failures_fail_the_command() {
+  setup_vcs
+  mkdir root adapters
+  git clone --quiet "$remote_url" root/repo 2>/dev/null
+  commit_file root/repo a
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\ncase "$1" in worktrees|files) exit 1 ;; esac\nexec %q "$@"\n' \
+    "$ADAPTERS_PATH/git" >adapters/git
+  chmod +x adapters/git
+  ADAPTERS_PATH="$PWD/adapters"
+  local endpoint
+  endpoint="$(local_endpoint "$PWD/root")"
+  assert_status 1 endpoint_exec "$endpoint" worktrees "$PWD/root" repo git
+  assert_status 1 endpoint_exec "$endpoint" scan-project "$PWD/root" repo git
+}
+
 test_pod_read_write_delete() {
   mkdir -p left/a right
   echo one >left/a/file

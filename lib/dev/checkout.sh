@@ -322,6 +322,8 @@ cmd_project_hook() {
   open_project_endpoint "$name" endpoint
   ensure_work_dir
   : >"$work_dir/changed"
+  endpoint_worktrees "$endpoint" "$definition" >"$work_dir/worktrees" \
+    || die "cannot list the worktrees on $(endpoint_label "$endpoint")"
   local checkout worktree location found=" "
   while IFS="$US" read -r -d "$RS" checkout worktree location; do
     [[ "$location" == inside ]] || continue
@@ -330,7 +332,7 @@ cmd_project_hook() {
     fi
     found+="$worktree "
     printf '%s%s%s%s' "$checkout" "$US" "$worktree" "$RS" >>"$work_dir/changed"
-  done < <(endpoint_worktrees "$endpoint" "$definition")
+  done <"$work_dir/worktrees"
   for worktree in "$@"; do
     [[ "$found" == *" $worktree "* ]] || die "$worktree is not a worktree of $name"
   done
