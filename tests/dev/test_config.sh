@@ -15,12 +15,12 @@ test_config_project_definition_errors() {
 }
 
 test_config_files_rules_errors() {
-  local errors
-  errors="$(files_rules_errors $'# comment\n\nnotes/** left  # keep\n!x left\na b c\nfoo nope\nbar # left\n')"
-  assert_eq "line 4: negated patterns are not supported: !x
-line 5: expected \"<pattern> <strategy> [# <comment>]\"
-line 6: unknown strategy: nope
-line 7: expected \"<pattern> <strategy> [# <comment>]\"" "$errors"
+  assert_eq "line 5: expected \"<pattern> <strategy> [# <comment>]\"
+line 7: expected \"<pattern> <strategy> [# <comment>]\"" \
+    "$(files_rules_errors $'# comment\n\nnotes/** left  # keep\n!x left\na b c\nfoo nope\nbar # left\n')"
+  assert_eq "files[1].pattern: negated patterns are not supported: !x
+files[2].strategy: unknown strategy: nope" "$(files_rules_errors $'# comment\n\nnotes/** left  # keep\n!x left\nfoo nope\n')"
+  assert_eq "" "$(files_rules_errors $'# comment\nnotes/** left  # keep\n')"
 }
 
 test_config_project_document_errors() {
@@ -157,19 +157,19 @@ files: []" "$(P=a edit_checkouts $'project:\n  # repositories\n  checkouts:\n   
 
 test_config_checkout_changes() {
   local old new
-  old=$'checkouts:\n  - {path: a, vcs: git, url: u}\n  - {path: b, vcs: git, url: u}\n  - {path: c, vcs: git, url: u}\n  - {path: d, vcs: jj, url: u, hooks: {sync: x}}\n  - {path: e, vcs: jj, url: u}\n'
-  new=$'checkouts:\n  - {path: a, vcs: git, url: v}\n  - {path: b, vcs: jj, url: u}\n  - {path: c, vcs: git, url: u, options: {branch: next}}\n  - {path: d, vcs: jj, url: u}\n  - {path: e, vcs: jj, url: u}\n  - {path: f, vcs: git, url: w}\n'
+  old="$(yaml_to_json <<<$'checkouts:\n  - {path: a, vcs: git, url: u}\n  - {path: b, vcs: git, url: u}\n  - {path: c, vcs: git, url: u}\n  - {path: d, vcs: jj, url: u, hooks: {sync: x}}\n  - {path: e, vcs: jj, url: u}\n')"
+  new="$(yaml_to_json <<<$'checkouts:\n  - {path: a, vcs: git, url: v}\n  - {path: b, vcs: jj, url: u}\n  - {path: c, vcs: git, url: u, options: {branch: next}}\n  - {path: d, vcs: jj, url: u}\n  - {path: e, vcs: jj, url: u}\n  - {path: f, vcs: git, url: w}\n')"
   assert_eq "url${TAB_CHAR}a${TAB_CHAR}git${TAB_CHAR}v${TAB_CHAR}{}
 vcs${TAB_CHAR}b${TAB_CHAR}jj${TAB_CHAR}u${TAB_CHAR}{}
 sync${TAB_CHAR}c${TAB_CHAR}git${TAB_CHAR}u${TAB_CHAR}{\"branch\":\"next\"}
 sync${TAB_CHAR}f${TAB_CHAR}git${TAB_CHAR}w${TAB_CHAR}{}" "$(checkout_changes "$old" "$new")"
-  assert_eq "" "$(checkout_changes "" "checkouts: []")"
+  assert_eq "" "$(checkout_changes "{}" '{"checkouts": []}')"
 }
 
 test_config_checkout_sync_hints() {
   local output
-  output="$(checkout_sync_hints demo $'checkouts:\n  - {path: a, vcs: jj, url: u}\n' \
-    $'checkouts:\n  - {path: a, vcs: jj, url: v, options: {track: [main]}}\n  - {path: b, vcs: git, url: w}\n' 2>&1)"
+  output="$(checkout_sync_hints demo '{"checkouts": [{"path": "a", "vcs": "jj", "url": "u"}]}' \
+    '{"checkouts": [{"path": "a", "vcs": "jj", "url": "v", "options": {"track": ["main"]}}, {"path": "b", "vcs": "git", "url": "w"}]}' 2>&1)"
   assert_contains "$output" "Point a remote of the repository at v"
   assert_contains "$output" "dev project checkout remove --project demo --path a && dev project checkout add --project demo --path a --vcs jj --url v --options '{\"track\":[\"main\"]}'"
   assert_contains "$output" "dev project checkout sync --project demo --path b"

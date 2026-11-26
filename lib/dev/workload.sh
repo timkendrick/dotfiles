@@ -137,8 +137,8 @@ project_pod_spec() {
     --arg helper_ready "/tmp/dev-helper-ready" \
     --arg entrypoint "$IMAGE_DOTFILES_PATH/container/entrypoint" \
     --argjson definition "$(project_definition "$name")" \
-    --argjson state_dirs "$(printf '%s\n' ${state_dirs[@]+"${state_dirs[@]}"} | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')" \
-    --argjson secrets "$(project_env_secrets "$name" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')" \
+    --argjson state_dirs "$(printf '%s\n' ${state_dirs[@]+"${state_dirs[@]}"} | lines_to_json)" \
+    --argjson secrets "$(project_env_secrets "$name" | lines_to_json)" \
     '
     def expand_home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
     def expand_placeholders: split("${PROJECT_DIR}") | join($root) | split("${PROJECT_NAME}") | join($name);

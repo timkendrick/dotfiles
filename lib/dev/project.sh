@@ -155,7 +155,7 @@ project_definition_errors() {
     return
   fi
   local adapters
-  adapters="$(executable_names "$ADAPTERS_PATH" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')"
+  adapters="$(executable_names "$ADAPTERS_PATH" | lines_to_json)"
   jq --raw-output --argjson adapters "$adapters" \
     '
     def check_hooks(where):
@@ -238,26 +238,24 @@ project_definition_errors() {
 # Print the errors of the file rules in the line format of document_files_lines, one per line
 files_rules_errors() {
   local text="$1"
-  local line_number=0 line pattern strategy extra
+  local line_number=0 line pattern strategy extra malformed=false
   while IFS= read -r line || [[ -n "$line" ]]; do
     line_number=$((line_number + 1))
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     read -r pattern strategy extra <<<"$line"
     if [[ -z "$strategy" || "$strategy" == \#* || ( -n "$extra" && "$extra" != \#* ) ]]; then
       echo "line $line_number: expected \"<pattern> <strategy> [# <comment>]\""
-      continue
+      malformed=true
     fi
-    [[ "$pattern" != !* ]] || echo "line $line_number: negated patterns are not supported: $pattern"
-    [[ "$pattern" != / ]] || echo "line $line_number: invalid pattern: $pattern"
-    [[ "$pattern" != *$RS* && "$pattern" != *$US* ]] || echo "line $line_number: invalid pattern"
-    is_strategy "$strategy" || echo "line $line_number: unknown strategy: $strategy"
   done <<<"$text"
+  [[ "$malformed" == false ]] || return 0
+  files_list_errors "$(files_lines_to_yaml "$text" | yq --output-format=json '.')"
 }
 
 # Print the errors of the "files" key of a project document, given as JSON, one per line
 files_list_errors() {
   local strategies
-  strategies="$(executable_names "$STRATEGIES_PATH" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')"
+  strategies="$(executable_names "$STRATEGIES_PATH" | lines_to_json)"
   jq --raw-output --argjson strategies "$strategies" --arg rs "$RS" --arg us "$US" '
     if type != "array" then ["files: expected a list"]
     else
@@ -381,7 +379,7 @@ cmd_project_create() {
   fi
   generate_project_ssh_identity "$name"
   log_new_ssh_identity "$name"
-  checkout_sync_hints "$name" "$(document_project_yaml "$DEFAULT_PROJECT_DOCUMENT")" "$(document_project_yaml "$document")"
+  checkout_sync_hints "$name" "$(document_definition "$DEFAULT_PROJECT_DOCUMENT")" "$(document_definition "$document")"
   log "Run \"dev project start --project $name\" to start the project container"
 }
 
@@ -471,13 +469,13 @@ cmd_project_edit() {
   write_project_config "$name" "$edited"
   log "Updated the config of $name"
   if [[ "$(document_definition "$edited")" != "$(document_definition "$document")" ]]; then
-    checkout_sync_hints "$name" "$(document_project_yaml "$document")" "$(document_project_yaml "$edited")"
+    checkout_sync_hints "$name" "$(document_definition "$document")" "$(document_definition "$edited")"
     regenerate_project_deployment "$name"
   fi
 }
 
 # Log how to apply the added or changed checkouts of an edited project definition
-# Usage: checkout_sync_hints <project> <old-project-yaml> <new-project-yaml>
+# Usage: checkout_sync_hints <project> <old-definition> <new-definition>, with JSON definitions
 checkout_sync_hints() {
   local name="$1"
   local change path vcs url options
@@ -508,8 +506,7 @@ checkout_sync_hints() {
 # Print "<change> TAB <path> TAB <vcs> TAB <url> TAB <options>" for each added or changed checkout
 # of a new project definition, where <change> is "vcs", "url" or "sync" (added, or new options)
 checkout_changes() {
-  jq --raw-output --null-input --argjson old "$(printf '%s\n' "$1" | yaml_to_json)" \
-    --argjson new "$(printf '%s\n' "$2" | yaml_to_json)" '
+  jq --raw-output --null-input --argjson old "$1" --argjson new "$2" '
     ($old.checkouts // []) as $before
     | $new.checkouts // [] | .[]
     | . as $checkout

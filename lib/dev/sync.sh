@@ -254,10 +254,6 @@ side_project_document() {
   printf '%s\n' "$document"
 }
 
-print_text() {
-  printf '%s\n' "$1"
-}
-
 # Resolve the project documents of two replicas, and print the resolved document
 # Usage: resolve_project_document <left-document> <right-document>
 resolve_project_document() {

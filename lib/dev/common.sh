@@ -19,6 +19,15 @@ die() {
   exit 1
 }
 
+print_text() {
+  printf '%s\n' "$1"
+}
+
+# Print the non-empty lines of stdin as a JSON array of strings
+lines_to_json() {
+  jq --raw-input --slurp 'split("\n") | map(select(. != ""))'
+}
+
 # Warn that data is about to be deleted, and wait for the user to abort with Ctrl+C
 # --yes skips the wait.
 confirm_deletion() {
