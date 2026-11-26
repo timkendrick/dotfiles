@@ -20,8 +20,8 @@ subdirectories of ~/.local/state. The rest of the home directory resets when a c
 Each dev container is an Ubuntu image with the dotfiles installed, an SSH server and a BuildKit
 sidecar. Images are stored in a registry in the same namespace. All pods run on the same node.
 
-Namespace commands:
-  build [options]            Build the dev container image in the cluster and push it to the registry
+Image commands:
+  image build [options]      Build the dev container image in the cluster and push it to the registry
       --node <name>            Node to run all pods on. Required for the first build,
                                unless the cluster has one node.
       --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
@@ -31,6 +31,8 @@ Namespace commands:
                              and the images that project Deployments run. Then free their space.
                              Do not run this while an image push to the registry runs.
   registry logs [--follow]   Print the logs of the registry
+
+Namespace commands:
   status                     Show the settings, the projects, the state volume and the registry tags
   reset [--yes]              Delete all projects, the state volume, and the env and plugin secrets.
                              Mounted secrets are deleted only if dev created them.
@@ -87,7 +89,7 @@ Project commands:
                              Start the project container, or apply changed settings to it
       --ssh-port <port>        Expose the SSH server on <port> through a LoadBalancer service.
                                Set to 0 to remove the service.
-      --node, --registry-port  Same as for build
+      --node, --registry-port  Same as for image build
   project stop --project <name>
                              Stop the project container. The volume and the config remain.
   project restart --project <name>
@@ -267,7 +269,7 @@ command_options() {
     "project "*) printf -- '--project ' ;;
   esac
   case "$1" in
-    build) echo "--node --registry-port --retain-builder --prune" ;;
+    "image build") echo "--node --registry-port --retain-builder --prune" ;;
     "registry prune") echo "--dry-run" ;;
     "registry logs") echo "--follow" ;;
     reset|destroy) echo "--yes" ;;
@@ -303,8 +305,8 @@ command_options() {
 # Print the number of leading positionals that name the command
 command_word_count() {
   case "${positionals[0]}" in
-    build|status|reset|destroy) echo 1 ;;
-    registry|env|plugins|backup|state) echo 2 ;;
+    status|reset|destroy) echo 1 ;;
+    image|registry|env|plugins|backup|state) echo 2 ;;
     project)
       case "${positionals[1]:-}" in
         backup|checkout|ssh-identity|ssh-authorized-key) echo 3 ;;
@@ -439,7 +441,7 @@ if [[ "$command_key" != "project proxy" ]]; then
 fi
 
 case "$command_key" in
-  build) expect_args 0 0; cmd_build ;;
+  "image build") expect_args 0 0; cmd_build ;;
   "registry prune") expect_args 0 0; cmd_registry_prune ;;
   "registry logs") expect_args 0 0; cmd_registry_logs ;;
   status) expect_args 0 0; cmd_status ;;

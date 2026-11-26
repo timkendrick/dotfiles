@@ -40,7 +40,7 @@ _dev_command_options() {
     "project "*) print -n -- '--project ' ;;
   esac
   case "$1" in
-    build) print -- --node --registry-port --retain-builder --prune ;;
+    "image build") print -- --node --registry-port --retain-builder --prune ;;
     "registry prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
     reset|destroy) print -- --yes ;;
@@ -100,7 +100,7 @@ _dev() {
   case "${#positionals}" in
     0)
       commands=(
-        'build:build the image and push it to the registry'
+        'image:build the image'
         'registry:manage the image registry'
         'status:show the settings, projects, state volume and registry tags'
         'reset:delete all projects, the state volume, and the env and plugin secrets'
@@ -116,6 +116,7 @@ _dev() {
       ;;
     1)
       case "$positionals[1]" in
+        image) commands=(build) ;;
         registry) commands=(prune logs) ;;
         env) commands=(list get set unset import edit mount unmount) ;;
         plugins) commands=(sync list reset) ;;
@@ -142,7 +143,7 @@ _dev() {
 
   local key="${(j: :)positionals[1,3]}"
   case "$positionals[1]" in
-    build|status|reset|destroy) key="$positionals[1]" ;;
+    status|reset|destroy) key="$positionals[1]" ;;
     project) [[ "$positionals[2]" == (checkout|backup|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
     *) key="${(j: :)positionals[1,2]}" ;;
   esac

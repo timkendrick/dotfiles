@@ -99,16 +99,54 @@ For example, with `HOME=/home/me`:
 | `ESCAPED="cost: \$5"` | `cost: $5` |
 | `TWO_LINES="first\nsecond"` | `first` and `second` on two lines |
 
-### The envfile command
+## Dev container
 
-`envfile` prints the variables that `.env` files assign. Expansions read only the variables that `--env` sets and the variables that earlier lines assign.
+Build the dev container image in the current `kubectl` cluster:
 
 ```bash
-envfile --env HOME="$HOME" zsh-env/herdr.env             # export NAME='value' lines (default)
-envfile --format nul zsh-env/editor.env                  # NAME=value entries, each followed by NUL
-envfile --format envfile zsh-env/editor.env              # NAME="value" lines in the .env format
-envfile --env PATH="$PATH" --env DOTFILES_PATH="$DOTFILES_PATH" zsh-path/dotfiles.env
-envfile --no-expand zsh-env/.gitlab.env                  # refuse all expansions
+dev image build --node <node>
 ```
 
-A variable that the files assign more than once appears once for each assignment, and the last one wins. `envfile` reports each skipped line on stderr as `<file>:<line>: <message>`, and exits with status 1 after it prints the other assignments.
+Persist local hidden env files to the dev container:
+
+```bash
+dev env import ./zsh-env/.*.env
+```
+
+Persist local hidden install plugins to the dev container:
+
+```bash
+dev plugins sync ./scripts/install.d/.*.sh
+```
+
+Start the dev container (reads settings from `dev-settings` cluster secret):
+
+```bash
+dev start
+```
+
+Open a shell in the dev container:
+
+```bash
+dev shell
+```
+
+Restart the dev container (e.g. to apply changed install plugins):
+
+```bash
+dev restart
+```
+
+Remove older dev images from the registry (or run `dev image build --prune`):
+
+```bash
+dev prune
+```
+
+Remove the dev container (keeps the home directory):
+
+```bash
+dev stop
+```
+
+See [./docs/dev.md](./docs/dev.md) for more details.

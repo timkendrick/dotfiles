@@ -25,14 +25,14 @@ Each user gets a namespace named after the user (e.g. `tkendrick`). Use `--names
 Build the image in the cluster, create a project, and start its container:
 
 ```bash
-dev build --node <node>
+dev image build --node <node>
 dev project create --project grfn --storage 50Gi
 dev project start --project grfn
 ```
 
 Pass `--node` on the first build only. It is required only when the cluster has more than one node. All the pods run on this node. Later commands read the node from the namespace settings.
 
-`dev build` removes the BuildKit builder pod after the build. Use `--retain-builder` to keep it for debugging.
+`dev image build` removes the BuildKit builder pod after the build. Use `--retain-builder` to keep it for debugging.
 
 Open a shell in the project root:
 
@@ -201,7 +201,7 @@ dev project delete --project grfn [--keep-volume]
 - `create` requires `--storage`. The size sets the request of the project volume. Use `kubectl` to resize the volume later.
 - `create` generates the SSH identity of the project and prints its public key. It authorizes the public key of `--ssh-authorized-key`, or your default public key, for SSH logins. See [SSH keys](#ssh-keys).
 - `edit` validates the result. On an error, it reopens the editor with the errors at the top.
-- `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev build`.
+- `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev image build`.
 - `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
 - `stop` scales the Deployment to zero. The volume and the config remain.
 - `restart` replaces the container. It applies the current image, state config and settings.
@@ -729,16 +729,16 @@ docker buildx build --tag "$DEV_REGISTRY_PUSH/app:1.0" --push .
 
 Pods that use these images must run on the same node as the registry.
 
-The registry keeps its images in temporary storage. A registry restart loses the images. Run `dev build` again to restore them. Print the registry logs with `dev registry logs [--follow]`.
+The registry keeps its images in temporary storage. A registry restart loses the images. Run `dev image build` again to restore them. Print the registry logs with `dev registry logs [--follow]`.
 
 ### Prune old dev images
 
-Each `dev build` pushes a new tag of the dev image. The registry keeps the older tags until it restarts, and they use space on the node disk. A prune removes them:
+Each `dev image build` pushes a new tag of the dev image. The registry keeps the older tags until it restarts, and they use space on the node disk. A prune removes them:
 
 ```bash
 dev registry prune --dry-run   # print the tags that a prune removes
 dev registry prune
-dev build --prune              # build, then prune
+dev image build --prune        # build, then prune
 ```
 
 A prune keeps these tags of the dev image:
@@ -782,6 +782,6 @@ When a Dev Container starts, it registers the dotfiles configuration in the home
 ## Limitations
 
 - File names that contain the ASCII control characters 0x1E or 0x1F cannot sync. A scan refuses them.
-- A project container loses tools that `mise use` adds when it restarts. Add the tools to `config/mise/mise.toml` and run `dev build` instead.
+- A project container loses tools that `mise use` adds when it restarts. Add the tools to `config/mise/mise.toml` and run `dev image build` instead.
 - A project container loses the caches in `~/.cache` when it restarts.
 - The `sandbox` command has no effect on Linux. It runs the command without restrictions.

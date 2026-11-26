@@ -248,7 +248,7 @@ resolve_placement() {
 
 # Exit with an error unless the namespace has a built image
 require_image() {
-  [[ -n "$(setting image-tag)" ]] || die "no image has been built in namespace $namespace of $(resolve_context): run \"dev build\" first"
+  [[ -n "$(setting image-tag)" ]] || die "no image has been built in namespace $namespace of $(resolve_context): run \"dev image build\" first"
 }
 
 registry_push_host() {

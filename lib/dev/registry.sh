@@ -180,7 +180,7 @@ ensure_registry() {
 }
 
 cmd_registry_prune() {
-  resource_exists deployment registry || die "namespace $namespace has no registry: run \"dev build\" first"
+  resource_exists deployment registry || die "namespace $namespace has no registry: run \"dev image build\" first"
   prune_registry || die "the registry prune failed"
 }
 

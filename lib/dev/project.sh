@@ -481,7 +481,7 @@ cmd_project_start() {
   local tag
   tag="$(setting image-tag)"
   if ! registry_tags | grep -qxF "$tag"; then
-    die "the registry does not contain dev:$tag (the registry loses its images when it restarts): run \"dev build\""
+    die "the registry does not contain dev:$tag (the registry loses its images when it restarts): run \"dev image build\""
   fi
   apply_project_deployment "$name" 1
   apply_project_ssh_service "$name"
