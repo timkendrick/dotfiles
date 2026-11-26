@@ -294,6 +294,7 @@ test_config_edit_stops_when_the_editor_fails() {
   assert_eq false "$([[ -e calls ]] && echo true || echo false)" "nothing is stored or confirmed"
 }
 
+# shellcheck disable=SC2329
 test_config_write_project_config_validates() {
   kube() { echo "kube $*" >>calls; }
   assert_status 1 write_project_config demo ""
