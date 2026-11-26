@@ -140,30 +140,37 @@ Project names have at most 30 characters: lowercase letters, digits and `-`. The
 
 ### Project config
 
-The project config has two keys:
+The project config is one YAML document with two keys:
 
-- `project.yaml`: the env vars, secrets, hooks and checkouts of the project.
-- `files`: the file rules for untracked files.
+- `project`: the env vars, secrets, hooks and checkouts of the project.
+- `files`: the file rules for untracked files (see [File rules](#file-rules)).
 
-Example `project.yaml`:
+`dev project show` prints the document, and `dev project edit` opens it in the editor. A project template has the same shape. The ConfigMap of the project stores the document in its `project.yaml` key.
+
+Example:
 
 ```yaml
-env:
-  PI_CODING_AGENT_SESSION_DIR: ${PROJECT_DIR}/.pi/agent/sessions
-secrets: [grfn-secrets]
-hooks:
-  sync: ./scripts/setup
-checkouts:
-  - path: grfn
-    vcs: jj
-    url: git@gitlab.com:example/grfn.git
-    options:
-      track: [main, "glob:task/*"]
-    hooks:
-      sync: pnpm install
+project:
+  env:
+    PI_CODING_AGENT_SESSION_DIR: ${PROJECT_DIR}/.pi/agent/sessions
+  secrets: [grfn-secrets]
+  hooks:
+    sync: ./scripts/setup
+  checkouts:
+    - path: grfn
+      vcs: jj
+      url: git@gitlab.com:example/grfn.git
+      options:
+        track: [main, "glob:task/*"]
+      hooks:
+        sync: pnpm install
+files:
+  # Keep the agent sessions of both sides
+  - pattern: .pi/agent/sessions/**
+    strategy: left-else-right
 ```
 
-Fields:
+Fields of `project`:
 
 - `env`: env vars of the project container. Values must be strings. A leading `~/` becomes the home directory of the container. `${PROJECT_DIR}` becomes the project root, and `${PROJECT_NAME}` becomes the project name. The config keeps these placeholders, so it does not contain the project name. In the example, the project container of `grfn` gets `PI_CODING_AGENT_SESSION_DIR=/Users/<user>/projects/grfn/.pi/agent/sessions`.
 - `secrets`: other Secrets of the namespace. Each key becomes an env var in new shells, as for `dev-env`.
@@ -171,6 +178,8 @@ Fields:
 - `checkouts`: the VCS repositories of the project. `path` is relative to the project root. `vcs` is `jj` or `git`. `url` identifies the remote. `options` holds the options of the VCS adapter (see [Adapter options](#adapter-options)).
 
 Validation is strict. `dev` rejects unknown fields, missing required fields and wrong types.
+
+`dev` stores the document in the layout of `yq`. Comments remain. Blank lines and the indentation of the original text do not.
 
 The project container also gets these env vars:
 
@@ -181,15 +190,15 @@ The project container also gets these env vars:
 
 ### Project templates
 
-`dev project create --template <file>` seeds the project config from a YAML file with the keys `project` (the `project.yaml` content) and `files` (the file rules). `dev` copies the template as written. Use `${PROJECT_DIR}` and `${PROJECT_NAME}` in `env` values, as in the project config. Without `--template`, the config has no env vars, checkouts or rules. Keep your templates in `config/dev/project-templates/`.
+`dev project create --template <file>` seeds the project config from a template: a project config document. A missing `project` key becomes a project without env vars or checkouts. A missing `files` key becomes an empty rule list. `dev` copies the template as written, with its comments. Use `${PROJECT_DIR}` and `${PROJECT_NAME}` in `env` values, as in the project config. Without `--template`, the config has no env vars, checkouts or rules. Keep your templates in `config/dev/project-templates/`.
 
 ### Project commands
 
 ```bash
 dev project create --project grfn --storage 50Gi [--template <file>] [--ssh-authorized-key <file>]
 dev project list                       # projects, container state and volume size
-dev project show --project grfn                  # print both config keys
-dev project edit --project grfn [--files]        # edit project.yaml, or the file rules
+dev project show --project grfn        # print the project config
+dev project edit --project grfn        # edit the project config
 dev project start --project grfn
 dev project stop --project grfn
 dev project restart --project grfn
@@ -203,11 +212,12 @@ dev project delete --project grfn [--keep-volume]
 - `create` generates the SSH identity of the project and prints its public key. It authorizes the public key of `--ssh-authorized-key`, or your default public key, for SSH logins. See [SSH keys](#ssh-keys).
 - `create` does not clone the checkouts of the template. It prints a `checkout sync` command for each of them. Add the public key to the git hosts before you run them.
 - `edit` validates the result. On an error, it reopens the editor with the errors at the top.
+- `edit` regenerates the project Deployment only if the `project` key changed. A change to the file rules applies at the next merge, handoff or backup.
 - `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev image build`.
 - `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
 - `stop` scales the Deployment to zero. The volume and the config remain.
 - `restart` replaces the container. It applies the current image, state config and settings.
-- A change to `project.yaml` restarts a running container. A stopped container uses the new config at the next `start`.
+- A change to the `project` key restarts a running container. A stopped container uses the new config at the next `start`.
 - `delete` deletes the project resources and the SSH host entry. It prints the public key of the SSH identity, so that you can remove it from remote git hosts. It waits 10 seconds before it deletes the volume. Press Ctrl+C to abort, or use `--yes` to skip the wait. `--keep-volume` keeps the volume.
 
 ### Checkouts
@@ -222,7 +232,7 @@ dev project checkout remove --project grfn --path tools [--keep-files]
 dev project checkout list --project grfn
 ```
 
-- `add` clones the repository and records it in `project.yaml`. It refuses a non-empty path unless `--overwrite` is given. `--options` sets the adapter options, as a JSON object.
+- `add` clones the repository and records it in the project config. It refuses a non-empty path unless `--overwrite` is given. `--options` sets the adapter options, as a JSON object.
 - `adopt` detects the VCS. A colocated jj repository matches both `jj` and `git`, so `adopt` then requires `--vcs`. `--url` must match a remote of the repository. It is optional if the repository has exactly one remote. The adapter reads the options from the repository config.
 - `sync` makes one checkout match its remote. See [Checkout sync](#checkout-sync).
 - `remove` deletes the config entry and the checkout directory. With `--keep-files`, the files stay and become untracked files of the project.
@@ -322,7 +332,7 @@ A restore of a jj workspace starts a new empty working-copy commit on the record
 
 #### Adapter options
 
-`checkouts[].options` is a mapping that dev passes to the adapter as JSON. Each adapter validates its own options when dev stores `project.yaml`.
+`checkouts[].options` is a mapping that dev passes to the adapter as JSON. Each adapter validates its own options when dev stores the project config.
 
 | Option | Adapters | Meaning |
 | --- | --- | --- |
@@ -544,19 +554,28 @@ State commands run in a helper pod that mounts the state volume. They do not req
 
 ### File rules
 
-The `files` key of the project config holds the file rules. Each line maps a pattern to a strategy:
+The `files` key of the project config holds the file rules. Each rule maps a pattern to a strategy:
 
-```
-.pi/agent/sessions/**      left-else-right
-notes/**                   left-else-right
-notes/todo.md              concat-dedupe-left
-scratch/**                 exclude
-grfn/.env                  left
+```yaml
+files:
+  - pattern: .pi/agent/sessions/**
+    strategy: left-else-right
+  - pattern: notes/**
+    strategy: left-else-right
+  - pattern: notes/todo.md
+    strategy: concat-dedupe-left
+  # Large build output
+  - pattern: scratch/**
+    strategy: exclude
+  - pattern: grfn/.env
+    strategy: left
 ```
 
-- Patterns use gitignore syntax. Paths are relative to the project root. Patterns cannot contain spaces.
+- Each rule has exactly the fields `pattern` and `strategy`.
+- Patterns use gitignore syntax. Paths are relative to the project root. Patterns cannot contain whitespace.
 - The last matching rule wins.
-- Lines that start with `#` are comments. Negated patterns (`!`) are not supported.
+- Negated patterns (`!`) are not supported.
+- `strategy` names an executable in `config/dev/merge-strategies/`.
 - A pattern that matches a directory, e.g. `scratch/`, applies to every file below it, and later rules cannot override it for those files. Use `scratch/**` to allow later rules to override it.
 
 The candidate files of a project are the files in the project root, except:
@@ -616,8 +635,24 @@ A handoff from colima-k8s/tkendrick is possible
 The two keys of the project config are resolved first:
 
 - Identical keys: dev uses them.
-- A differing key: the merge refuses and prints the difference, unless the flag of the key names a strategy. `--config-strategy` resolves `project.yaml`, and `--files-strategy` resolves `files`.
+- A differing key: the merge refuses and prints the difference, unless the flag of the key names a strategy. `--config-strategy` resolves `project`, and `--files-strategy` resolves `files`.
 - dev validates the result, and writes it to both sides.
+
+The strategies work on lines of text. `--config-strategy` receives the `project` key as YAML. `--files-strategy` receives one line per rule:
+
+```
+# Large build output
+scratch/** exclude  # rebuild with make
+grfn/.env left
+```
+
+- A comment above a rule becomes a `#` line above the rule line.
+- A comment on the same line as a field of the rule becomes `# <comment>` at the end of the rule line.
+- A comment after the last rule becomes a `#` line after the last rule line.
+
+dev turns the result back into a rule list with the same comment placement. `concat-dedupe-*` strategies drop duplicate lines, comment lines included. So a rule of the right side can lose a comment that equals a comment of the left side.
+
+A merge that resolves a differing key rebuilds the document from the resolved keys. Comments above the `project` and `files` keys themselves do not survive this.
 
 With "last matching rule wins", the order of concatenated rules matters. `concat-dedupe-left` places the left rules first, so the right rules win on overlapping patterns.
 
@@ -705,7 +740,7 @@ A project backup does not hold the checkouts. They must be pushed: `create` runs
 
 `create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
 
-The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml`, `files.rules`, `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests` and a `files/` directory.
+The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests` and a `files/` directory.
 
 ## Namespace commands
 
