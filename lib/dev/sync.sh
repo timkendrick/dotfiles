@@ -164,10 +164,11 @@ cmd_project_status() {
   [[ -z "$opt_side" ]] || select_side "$opt_side"
   require_project "$name"
   init_refusals
-  local label definition files endpoint
+  local label document definition files endpoint
   label="$(current_side)"
-  definition="$(project_definition "$name")"
-  files="$(document_files_lines "$(project_document "$name")")"
+  document="$(project_document "$name")"
+  definition="$(document_definition "$document")" || die "the project document of $name is not valid YAML"
+  files="$(document_files_lines "$document")"
   if project_running "$name"; then
     echo "container: running (a handoff requires a stopped container)"
     report_lost_files "$name"
@@ -249,8 +250,9 @@ side_project_document() {
   select_side "$side"
   require_project "$name"
   local document
-  document="$(normalize_document "$(project_document "$name")")"
+  document="$(project_document "$name")"
   validate_project_document "$name on $side" "$document"
+  document="$(normalize_document "$document")"
   printf '%s\n' "$document"
 }
 
@@ -322,10 +324,12 @@ cmd_project_merge() {
   [[ "$engine_refused" == false ]] || die "the project $mode refuses"
   [[ "$mode" == merge ]] || return 0
 
-  local side
+  local side stored
   for side in "$opt_left" "$opt_right"; do
     select_side "$side"
-    if [[ "$(normalize_document "$(project_document "$name")")" != "$document" ]]; then
+    stored="$(project_document "$name")"
+    stored="$(normalize_document "$stored")"
+    if [[ "$stored" != "$document" ]]; then
       log "Writing the merged config of $name to $side"
       write_project_config "$name" "$document"
       regenerate_project_deployment "$name"
@@ -420,7 +424,9 @@ read_project_source() {
   local name="$1"
   local label="$2"
   require_project "$name"
-  read_source_document "$(project_document "$name")" "$name on $label"
+  local document
+  document="$(project_document "$name")"
+  read_source_document "$document" "$name on $label"
   source_secret="$(secret_data "$(project_secret "$name")")"
   require_project_ssh_identity "$name"
   source_ssh_identity="$(secret_data "$(project_ssh_identity_secret "$name")")"

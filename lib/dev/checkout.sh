@@ -131,7 +131,8 @@ cmd_checkout_add() {
   local definition document
   definition="$(project_definition "$name")"
   require_no_checkout "$definition" "$path"
-  document="$(add_checkout "$(project_document "$name")" "$path" "$opt_vcs" "$opt_url" "$options")"
+  document="$(project_document "$name")"
+  document="$(add_checkout "$document" "$path" "$opt_vcs" "$opt_url" "$options")"
   require_valid_checkouts "$document"
 
   local endpoint root state
@@ -203,7 +204,10 @@ cmd_checkout_adopt() {
   local options
   options="$(endpoint_exec "$endpoint" adapter "$vcs" options "$root/$path" "$url")" \
     || die "cannot read the options of $path"
-  store_project_document "$name" "$(add_checkout "$(project_document "$name")" "$path" "$vcs" "$url" "$options")"
+  local document
+  document="$(project_document "$name")"
+  document="$(add_checkout "$document" "$path" "$vcs" "$url" "$options")"
+  store_project_document "$name" "$document"
   log "Adopted $path as a $vcs checkout of $name with the remote $url"
   [[ "$(jq 'length' <<<"$options")" -eq 0 ]] || log "Options from the repository config: $options"
 }
@@ -216,7 +220,8 @@ cmd_checkout_remove() {
   definition="$(project_definition "$name")"
   require_checkout "$definition" "$path"
   local document
-  document="$(P="$path" edit_checkouts "$(project_document "$name")" 'del(.project.checkouts[] | select(.path == strenv(P)))')"
+  document="$(project_document "$name")"
+  document="$(P="$path" edit_checkouts "$document" 'del(.project.checkouts[] | select(.path == strenv(P)))')"
   if [[ "$opt_keep_files" == false ]]; then
     local endpoint
     open_project_endpoint "$name" endpoint

@@ -281,3 +281,22 @@ test_config_edit_of_the_rules_does_not_regenerate() {
   cmd_project_edit demo 2>/dev/null
   assert_eq written "$(cat calls)"
 }
+
+test_config_edit_stops_when_the_editor_fails() {
+  setup_project_edit
+  stub_restarts=true
+  printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 1\n' >fake/bin/edit
+  local status=0 output
+  output="$(cmd_project_edit demo 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_contains "$output" "the editor failed"
+  assert_not_contains "$output" "(edited)"
+  assert_eq false "$([[ -e calls ]] && echo true || echo false)" "nothing is stored or confirmed"
+}
+
+test_config_write_project_config_validates() {
+  kube() { echo "kube $*" >>calls; }
+  assert_status 1 write_project_config demo ""
+  assert_status 1 write_project_config demo "project: {}"
+  assert_eq false "$([[ -e calls ]] && echo true || echo false)" "an invalid document is not applied"
+}

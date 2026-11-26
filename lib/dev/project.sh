@@ -27,7 +27,9 @@ require_project() {
 
 # Print the project document of a project: a YAML mapping with the keys "project" and "files"
 project_document() {
-  kube get configmap "$(project_resource "$1")" --output json | jq --raw-output '.data."project.yaml" // ""'
+  local configmap
+  configmap="$(kube get configmap "$(project_resource "$1")" --output json)" || die "cannot read the config of project $1"
+  jq --raw-output '.data."project.yaml" // ""' <<<"$configmap"
 }
 
 # Print a YAML document as JSON. An empty document is an empty object.
@@ -43,7 +45,9 @@ yaml_to_json() {
 
 # Print the project definition (the "project" key of the project document) of a project as JSON
 project_definition() {
-  document_definition "$(project_document "$1")" || die "the project document of $1 is not valid YAML"
+  local document
+  document="$(project_document "$1")"
+  document_definition "$document" || die "the project document of $1 is not valid YAML"
 }
 
 # Print the "project" key of a project document as JSON
@@ -150,6 +154,7 @@ write_project_config() {
   local name="$1"
   local document
   document="$(normalize_document "$2")"
+  validate_project_document "$name" "$document"
   jq --null-input \
     --arg name "$(project_resource "$name")" \
     --arg document "$document"$'\n' \
@@ -485,8 +490,10 @@ cmd_project_edit() {
   local name="$1"
   require_project "$name"
   local document edited
-  document="$(normalize_document "$(project_document "$name")")"
-  edited="$(normalize_document "$(edit_until_valid project_document_errors "$document")")"
+  document="$(project_document "$name")"
+  document="$(normalize_document "$document")"
+  edited="$(edit_until_valid project_document_errors "$document")" || exit
+  edited="$(normalize_document "$edited")"
   if [[ "$edited" == "$document" ]]; then
     log "No changes"
     return
@@ -604,7 +611,9 @@ cmd_project_start() {
     [[ "$opt_ssh_port" =~ ^[0-9]+$ ]] || die "invalid SSH port: $opt_ssh_port"
     set_setting "ssh-port.$name" "$opt_ssh_port"
   fi
-  validate_project_document "$name" "$(project_document "$name")"
+  local document
+  document="$(project_document "$name")"
+  validate_project_document "$name" "$document"
   [[ -n "$(project_volume_size "$name")" ]] || die "project $name has no volume $(project_resource "$name")"
 
   ensure_namespace
