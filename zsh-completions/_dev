@@ -69,8 +69,8 @@ _dev_command_options() {
     "project handoff") print -- --from --to --dry-run --allow ;;
     "project backup create") print -- --overwrite --allow ;;
     "project backup restore") print -- --allow --yes ;;
-    "state diff"|"state merge") print -- --left --right ;;
-    "state handoff") print -- --from --to --dry-run ;;
+    "namespace state diff"|"namespace state merge") print -- --left --right ;;
+    "namespace state handoff") print -- --from --to --dry-run ;;
   esac
 }
 
@@ -104,9 +104,8 @@ _dev() {
       commands=(
         'image:build and prune the image'
         'registry:show the registry logs'
-        'namespace:manage the namespace, its env var secrets, install plugins and backups'
+        'namespace:manage the namespace, its env var secrets, install plugins, shared state and backups'
         'project:manage projects'
-        'state:sync the shared state'
       )
       _describe 'command' commands
       return
@@ -114,10 +113,9 @@ _dev() {
     1)
       case "$positionals[1]" in
         image) commands=(build prune) ;;
-        namespace) commands=(status reset destroy env config backup) ;;
+        namespace) commands=(status reset destroy env config state backup) ;;
         registry) commands=(logs) ;;
         project) commands=(create list show edit delete start stop restart shell port-forward logs proxy env hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
-        state) commands=(diff merge handoff) ;;
       esac
       if (( ${#commands} )); then
         _describe 'subcommand' commands
@@ -129,6 +127,7 @@ _dev() {
         "project checkout") _values subcommand add adopt remove list; return ;;
         "project backup"|"namespace backup") _values subcommand create restore; return ;;
         "namespace config") _values subcommand plugins; return ;;
+        "namespace state") _values subcommand diff merge handoff; return ;;
         "namespace env") _values subcommand list get set unset import edit mount unmount; return ;;
         "project env") _values subcommand list get set unset import edit; return ;;
         "project ssh-identity") _values subcommand rotate set show; return ;;
@@ -148,7 +147,7 @@ _dev() {
     project) [[ "$positionals[2]" == (checkout|backup|env|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
     namespace)
       case "$positionals[2]" in
-        backup|env) ;;
+        backup|env|state) ;;
         config) key="${(j: :)positionals[1,4]}" ;;
         *) key="${(j: :)positionals[1,2]}" ;;
       esac

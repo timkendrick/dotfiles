@@ -69,6 +69,12 @@ Namespace commands:
                              Replace the state volume and the namespace secrets with the contents of <file>
       --force                  Stop the running project containers, and start them again afterwards
       --yes                    Do not wait $CONFIRMATION_TIMEOUT seconds for Ctrl+C before deleting data
+  namespace state diff --left <side> --right <side>
+                             Print the plan of a state merge
+  namespace state merge --left <side> --right <side>
+                             Merge the state volumes of two replicas
+  namespace state handoff --from <side> --to <side> [--dry-run]
+                             Copy the state volume of the source replica to the target replica
 
 Project commands:
   project create --project <name> --storage <size> [--template <file>] [--ssh-authorized-key <file>]
@@ -157,14 +163,6 @@ Project commands:
   project backup restore --project <name> <file> [--yes]
       --allow <kind>[,<kind>...]
                                Override refusals of the named kinds (handoff, backup)
-
-State commands:
-  state diff --left <side> --right <side>
-                             Print the plan of a state merge
-  state merge --left <side> --right <side>
-                             Merge the state volumes of two replicas
-  state handoff --from <side> --to <side> [--dry-run]
-                             Copy the state volume of the source replica to the target replica
 
 Global options:
   --kubeconfig <path>        Kubeconfig file (default: KUBECONFIG, or ~/.kube/config)
@@ -305,8 +303,8 @@ command_options() {
     "project handoff") echo "--from --to --dry-run --allow" ;;
     "project backup create") echo "--overwrite --allow" ;;
     "project backup restore") echo "--allow --yes" ;;
-    "state diff"|"state merge") echo "--left --right" ;;
-    "state handoff") echo "--from --to --dry-run" ;;
+    "namespace state diff"|"namespace state merge") echo "--left --right" ;;
+    "namespace state handoff") echo "--from --to --dry-run" ;;
     *) echo "" ;;
   esac
 }
@@ -314,10 +312,10 @@ command_options() {
 # Print the number of leading positionals that name the command
 command_word_count() {
   case "${positionals[0]}" in
-    image|registry|state) echo 2 ;;
+    image|registry) echo 2 ;;
     namespace)
       case "${positionals[1]:-}" in
-        backup|env) echo 3 ;;
+        backup|env|state) echo 3 ;;
         config) echo 4 ;;
         *) echo 2 ;;
       esac
@@ -514,8 +512,8 @@ case "$command_key" in
     cmd_project_env "$opt_project" "${positionals[2]}" ${args[@]+"${args[@]}"}
     ;;
   "project backup restore") expect_project_args 1 1; cmd_project_backup_restore "$opt_project" "${args[0]}" ;;
-  "state diff") expect_args 0 0; cmd_state_merge diff ;;
-  "state merge") expect_args 0 0; cmd_state_merge merge ;;
-  "state handoff") expect_args 0 0; cmd_state_handoff ;;
+  "namespace state diff") expect_args 0 0; cmd_namespace_state_merge diff ;;
+  "namespace state merge") expect_args 0 0; cmd_namespace_state_merge merge ;;
+  "namespace state handoff") expect_args 0 0; cmd_namespace_state_handoff ;;
   *) usage_error "Unknown command: $command_key" ;;
 esac

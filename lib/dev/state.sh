@@ -153,8 +153,8 @@ open_side_state_endpoint() {
   open_state_endpoint "$2"
 }
 
-# Usage: cmd_state_merge diff|merge
-cmd_state_merge() {
+# Usage: cmd_namespace_state_merge diff|merge
+cmd_namespace_state_merge() {
   local mode="$1"
   require_sides --left "$opt_left" --right "$opt_right"
   local left right
@@ -168,7 +168,7 @@ cmd_state_merge() {
   log "Merged the state of $opt_left and $opt_right"
 }
 
-cmd_state_handoff() {
+cmd_namespace_state_handoff() {
   require_sides --from "$opt_from" --to "$opt_to"
   local source target
   open_side_state_endpoint "$opt_from" source

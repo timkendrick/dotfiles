@@ -522,9 +522,9 @@ The plan lists each differing file with its strategy and action, the unmatched f
 ### State commands
 
 ```bash
-dev state diff --left colima-k8s --right fortress-dev
-dev state merge --left colima-k8s --right fortress-dev
-dev state handoff --from colima-k8s --to fortress-dev [--dry-run]
+dev namespace state diff --left colima-k8s --right fortress-dev
+dev namespace state merge --left colima-k8s --right fortress-dev
+dev namespace state handoff --from colima-k8s --to fortress-dev [--dry-run]
 ```
 
 The candidate files are the files in the persisted subdirectories of the state volume. The state config of the local dotfiles decides the persisted set and the rules.
@@ -638,7 +638,7 @@ dev project handoff --project grfn --from colima-k8s --to fortress-dev
 dev project start --project grfn --context fortress-dev
 ```
 
-Project handoff does not sync the shared state. Use `dev state handoff` for that.
+Project handoff does not sync the shared state. Use `dev namespace state handoff` for that.
 
 ### Override flags
 
