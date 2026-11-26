@@ -211,8 +211,7 @@ cmd_project_backup_create() {
 
   local archive_dir="$work_dir/archive"
   mkdir -p "$archive_dir/files"
-  printf '%s\n' "$source_project_yaml" >"$archive_dir/project.yaml"
-  printf '%s\n' "$source_files" >"$archive_dir/files.rules"
+  printf '%s\n' "$source_document" >"$archive_dir/project.yaml"
   printf '%s\n' "$source_secret" >"$archive_dir/secret.json"
   printf '%s\n' "$source_ssh_identity" >"$archive_dir/ssh-identity.json"
   printf '%s\n' "$source_ssh_authorized_keys" >"$archive_dir/ssh-authorized-keys.json"
@@ -233,7 +232,7 @@ cmd_project_backup_create() {
     -- checkout_vcs_args "$source_definition"
   engine_print_plan handoff
   engine_apply_side right "$snapshot"
-  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml files.rules secret.json ssh-identity.json ssh-authorized-keys.json manifests files
+  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml secret.json ssh-identity.json ssh-authorized-keys.json manifests files
 }
 
 # Refuse a restore under another name than the project name in the backup
@@ -253,7 +252,7 @@ cmd_project_backup_restore() {
   local archive_dir="$work_dir/archive"
   read_backup_archive "$path" "$archive_dir" project
   local file
-  for file in project.yaml files.rules secret.json ssh-identity.json ssh-authorized-keys.json manifests; do
+  for file in project.yaml secret.json ssh-identity.json ssh-authorized-keys.json manifests; do
     [[ -f "$archive_dir/$file" ]] || die "$path has no $file"
   done
   for file in secret.json ssh-identity.json ssh-authorized-keys.json; do
@@ -262,10 +261,7 @@ cmd_project_backup_restore() {
   jq --exit-status 'has("id") and has("id.pub")' "$archive_dir/ssh-identity.json" >/dev/null \
     || die "$path has no SSH identity"
   mkdir -p "$archive_dir/files"
-  source_project_yaml="$(cat "$archive_dir/project.yaml")"
-  source_files="$(cat "$archive_dir/files.rules")"
-  validate_project_config "$name in $path" "$source_project_yaml" "$source_files"
-  source_definition="$(printf '%s\n' "$source_project_yaml" | yaml_to_json)"
+  read_source_document "$(cat "$archive_dir/project.yaml")" "$name in $path"
   source_secret="$(cat "$archive_dir/secret.json")"
   source_ssh_identity="$(cat "$archive_dir/ssh-identity.json")"
   source_ssh_authorized_keys="$(cat "$archive_dir/ssh-authorized-keys.json")"

@@ -79,18 +79,19 @@ Namespace commands:
 Project commands:
   project create --project <name> --storage <size> [--template <file>] [--ssh-authorized-key <file>]
                              Create a project with a volume of <size> (e.g. 50Gi). The template is a
-                             YAML file with the keys "project" and "files" ("-" reads it from stdin).
-                             In env values of project.yaml, \${PROJECT_NAME} and \${PROJECT_DIR}
-                             become the project name and the project root in the container.
+                             project config: a YAML file with the keys "project" and "files" ("-"
+                             reads it from stdin). In env values of the project, \${PROJECT_NAME} and
+                             \${PROJECT_DIR} become the project name and the project root in the
+                             container.
                              Generate the SSH identity of the project and print its public key.
       --ssh-authorized-key <file>
                                Public key that may log in to the project containers
                                (default: ~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub)
   project list               List the projects
   project show --project <name>
-                             Print the project config
-  project edit --project <name> [--files]
-                             Edit project.yaml (or the file rules) in the editor
+                             Print the project config (the keys "project" and "files")
+  project edit --project <name>
+                             Edit the project config in the editor
   project delete --project <name> [--keep-volume] [--yes]
                              Delete the project resources
   project start --project <name> [options]
@@ -244,7 +245,6 @@ opt_address="127.0.0.1"
 opt_storage=""
 opt_template=""
 opt_keep_volume=false
-opt_files=false
 opt_keep_files=false
 opt_vcs=""
 opt_url=""
@@ -287,7 +287,6 @@ command_options() {
     "namespace backup create") echo "--overwrite" ;;
     "namespace backup restore") echo "--force --yes --node" ;;
     "project create") echo "--storage --template --ssh-authorized-key" ;;
-    "project edit") echo "--files" ;;
     "project delete") echo "--keep-volume --yes" ;;
     "project start") echo "--ssh-port --node --registry-port" ;;
     "project port-forward") echo "--address" ;;
@@ -375,7 +374,7 @@ while [[ $# -gt 0 ]]; do
       given_options+=("$1")
       shift 2
       ;;
-    --retain-builder|--prune|--dry-run|--follow|--yes|--force|--overwrite|--replace|--keep-volume|--files|--keep-files)
+    --retain-builder|--prune|--dry-run|--follow|--yes|--force|--overwrite|--replace|--keep-volume|--keep-files)
       case "$1" in
         --retain-builder) opt_retain_builder=true ;;
         --prune) opt_prune=true ;;
@@ -386,7 +385,6 @@ while [[ $# -gt 0 ]]; do
         --overwrite) opt_overwrite=true ;;
         --replace) opt_replace=true ;;
         --keep-volume) opt_keep_volume=true ;;
-        --files) opt_files=true ;;
         --keep-files) opt_keep_files=true ;;
       esac
       given_options+=("$1")

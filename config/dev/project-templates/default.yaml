@@ -12,7 +12,10 @@ project:
     # Keep the pnpm store on the project volume, so that pnpm can hard-link packages
     PNPM_CONFIG_STORE_DIR: ${PROJECT_DIR}/.pnpm-store
   checkouts: []
-files: |
-  .pi/agent/sessions/** left-else-right
-  .nvim/sessions/**     left-else-right
-  .pnpm-store/**        exclude
+files:
+  - pattern: .pi/agent/sessions/**
+    strategy: left-else-right
+  - pattern: .nvim/sessions/**
+    strategy: left-else-right
+  - pattern: .pnpm-store/**
+    strategy: exclude

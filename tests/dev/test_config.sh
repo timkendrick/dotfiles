@@ -1,25 +1,96 @@
 # shellcheck shell=bash
 # Tests of the project config validation and editing
 
-test_config_project_yaml_errors() {
+test_config_project_definition_errors() {
   local errors
-  errors="$(project_yaml_errors $'env:\n  A: 1\nfoo: 1\ncheckouts:\n  - {path: a, vcs: git, url: u}\n  - {path: a/b, vcs: nope}\n')"
+  errors="$(project_definition_errors $'env:\n  A: 1\nfoo: 1\ncheckouts:\n  - {path: a, vcs: git, url: u}\n  - {path: a/b, vcs: nope}\n')"
   assert_contains "$errors" "unknown field: foo"
   assert_contains "$errors" "env.A: expected a string"
   assert_contains "$errors" "checkouts[1]: missing field: url"
   assert_contains "$errors" "checkouts[1].vcs: expected one of: git, jj"
   assert_contains "$errors" "checkouts: nested paths: a and a/b"
-  assert_eq "" "$(project_yaml_errors "")"
-  assert_eq "" "$(project_yaml_errors $'env:\n  A: "1"\nsecrets: [s]\nhooks:\n  sync: x\ncheckouts:\n  - {path: a, vcs: jj, url: u, hooks: {sync: y}}\n')"
-  assert_contains "$(project_yaml_errors 'a: [')" "invalid YAML"
+  assert_eq "" "$(project_definition_errors "")"
+  assert_eq "" "$(project_definition_errors $'env:\n  A: "1"\nsecrets: [s]\nhooks:\n  sync: x\ncheckouts:\n  - {path: a, vcs: jj, url: u, hooks: {sync: y}}\n')"
+  assert_contains "$(project_definition_errors 'a: [')" "invalid YAML"
 }
 
 test_config_files_rules_errors() {
   local errors
-  errors="$(files_rules_errors $'# comment\n\nnotes/** left\n!x left\na b c\nfoo nope\n')"
+  errors="$(files_rules_errors $'# comment\n\nnotes/** left  # keep\n!x left\na b c\nfoo nope\nbar # left\n')"
   assert_eq "line 4: negated patterns are not supported: !x
-line 5: expected \"<pattern> <strategy>\"
-line 6: unknown strategy: nope" "$errors"
+line 5: expected \"<pattern> <strategy> [# <comment>]\"
+line 6: unknown strategy: nope
+line 7: expected \"<pattern> <strategy> [# <comment>]\"" "$errors"
+}
+
+test_config_project_document_errors() {
+  local errors
+  errors="$(project_document_errors $'project:\n  foo: 1\nfiles:\n  - {pattern: "a b", strategy: nope, x: 1}\n  - pattern: "!x"\n  - 3\n  - {pattern: /, strategy: ""}\nextra: 1\n')"
+  assert_eq "unknown field: extra
+project: unknown field: foo
+files[0]: unknown field: x
+files[0].pattern: patterns cannot contain whitespace: a b
+files[0].strategy: unknown strategy: nope
+files[1]: missing field: strategy
+files[1].pattern: negated patterns are not supported: !x
+files[2]: expected a mapping
+files[3].pattern: invalid pattern: /
+files[3].strategy: expected a non-empty string" "$errors"
+  assert_eq "missing field: project
+missing field: files" "$(project_document_errors "{}")"
+  assert_eq "the document must be a mapping with the keys project and files" "$(project_document_errors "- a")"
+  assert_eq "the document must be a mapping with the keys project and files" "$(project_document_errors "")"
+  assert_eq "files: expected a list" "$(project_document_errors $'project: {}\nfiles: "a left"\n')"
+  assert_contains "$(project_document_errors 'a: [')" "invalid YAML"
+  assert_eq "" "$(project_document_errors "$DEFAULT_PROJECT_DOCUMENT")"
+  assert_eq "" "$(project_document_errors "$(fill_document_defaults "$(cat "$DOTFILES_PATH/config/dev/project-templates/default.yaml")")")"
+}
+
+test_config_fill_document_defaults() {
+  assert_eq "$DEFAULT_PROJECT_DOCUMENT" "$(fill_document_defaults "")"
+  assert_eq "# keep
+project:
+  # env
+  env: {A: \"1\"}
+files: []" "$(fill_document_defaults $'# keep\nproject:\n  # env\n  env: {A: "1"}\n')"
+  assert_eq "files:
+  - pattern: a
+    strategy: left
+project:
+  checkouts: []" "$(fill_document_defaults $'files:\n  - pattern: a\n    strategy: left\n')"
+}
+
+test_config_document_files_lines() {
+  local document
+  document=$'project:\n  checkouts: []\nfiles:\n  # sessions\n  # of the agent\n  - pattern: a/** # pattern\n    strategy: left-else-right # keep both\n  - pattern: b\n    strategy: exclude\n    # after b\n# trailing\n'
+  assert_eq "# sessions
+# of the agent
+a/** left-else-right  # pattern; keep both
+b exclude
+# after b
+# trailing" "$(document_files_lines "$document")"
+  assert_eq "" "$(document_files_lines "$DEFAULT_PROJECT_DOCUMENT")"
+}
+
+test_config_files_lines_to_yaml() {
+  assert_eq "# sessions
+- pattern: a/**
+  strategy: left-else-right # keep both
+- pattern: \"1\"
+  strategy: exclude
+# trailing" "$(files_lines_to_yaml $'# sessions\na/** left-else-right  # keep both\n\n1 exclude\n# trailing\n')"
+  assert_eq "# only a comment
+[]" "$(files_lines_to_yaml $'# only a comment\n')"
+  assert_eq "[]" "$(files_lines_to_yaml "")"
+}
+
+test_config_files_round_trip_keeps_comments() {
+  local document lines assembled
+  document=$'project:\n  # env\n  env: {A: "1"}\nfiles:\n  # sessions\n  - pattern: a/**\n    strategy: left-else-right # keep both\n  # store\n  - pattern: b\n    strategy: exclude\n'
+  lines="$(document_files_lines "$document")"
+  assembled="$(assemble_document "$(document_project_yaml "$document")" "$(files_lines_to_yaml "$lines")")"
+  assert_eq "$(normalize_document "$document")" "$assembled"
+  assert_eq "$lines" "$(document_files_lines "$assembled")"
 }
 
 test_config_edit_reopens_on_errors() {
@@ -32,41 +103,56 @@ count="$(cat "$(dirname "$0")/count" 2>/dev/null || echo 0)"
 count=$((count + 1))
 echo "$count" >"$(dirname "$0")/count"
 cat >"$(dirname "$0")/input-$count"
-if [[ "$count" -eq 1 ]]; then echo "bad: ["; else echo "env: {A: b}"; fi
+if [[ "$count" -eq 1 ]]; then echo "bad: ["; elif [[ "$count" -eq 2 ]]; then echo "project: {}"; else printf 'project: {env: {A: b}}\nfiles: []\n'; fi
 EOF
   chmod +x fake/bin/edit
   local result
-  result="$(edit_until_valid project_yaml_errors "checkouts: []" 2>/dev/null)"
+  result="$(edit_until_valid project_document_errors "$DEFAULT_PROJECT_DOCUMENT" 2>/dev/null)"
   DOTFILES_PATH="$real_dotfiles"
-  assert_eq "env: {A: b}" "$result"
-  assert_eq 2 "$(cat fake/bin/count)"
+  assert_eq "project: {env: {A: b}}
+files: []" "$result"
+  assert_eq 3 "$(cat fake/bin/count)"
   assert_contains "$(cat fake/bin/input-2)" "# dev error: invalid YAML"
+  assert_contains "$(cat fake/bin/input-3)" "# dev error: missing field: files"
 }
 
 test_config_checkout_options_errors() {
   local errors
-  errors="$(project_yaml_errors $'checkouts:\n  - {path: a, vcs: jj, url: u, options: [x]}\n  - {path: b, vcs: jj, url: u, options: {track: [""], foo: 1}}\n  - {path: c, vcs: git, url: u, options: {track: [main]}}\n  - {path: d, vcs: nope, url: u, options: {track: 1}}\n')"
+  errors="$(project_definition_errors $'checkouts:\n  - {path: a, vcs: jj, url: u, options: [x]}\n  - {path: b, vcs: jj, url: u, options: {track: [""], foo: 1}}\n  - {path: c, vcs: git, url: u, options: {track: [main]}}\n  - {path: d, vcs: nope, url: u, options: {track: 1}}\n')"
   assert_contains "$errors" "checkouts[0].options: expected a mapping"
   assert_contains "$errors" "checkouts[1].options: unknown field: foo"
   assert_contains "$errors" "checkouts[1].options: track: expected a list of non-empty strings"
   assert_contains "$errors" "checkouts[2].options: unknown field: track"
   assert_not_contains "$errors" "checkouts[3].options"
-  assert_eq "" "$(project_yaml_errors $'checkouts:\n  - path: a\n    vcs: jj\n    url: u\n    options:\n      track:\n        - main\n        - glob:task/*\n')"
+  assert_eq "" "$(project_definition_errors $'checkouts:\n  - path: a\n    vcs: jj\n    url: u\n    options:\n      track:\n        - main\n        - glob:task/*\n')"
 }
 
 test_config_add_checkout() {
-  assert_eq "checkouts:
-  - path: a
-    vcs: jj
-    url: u
-    options:
-      track:
-        - main
-        - glob:task/*" "$(add_checkout "checkouts: []" a jj u '{"track":["main","glob:task/*"]}')"
-  assert_eq "checkouts:
-  - path: a
-    vcs: git
-    url: u" "$(add_checkout "checkouts: []" a git u '{}')"
+  assert_eq "project:
+  checkouts:
+    - path: a
+      vcs: jj
+      url: u
+      options:
+        track:
+          - main
+          - glob:task/*
+files: []" "$(add_checkout "$DEFAULT_PROJECT_DOCUMENT" a jj u '{"track":["main","glob:task/*"]}')"
+  assert_eq "project:
+  # repositories
+  checkouts:
+    - path: a
+      vcs: git
+      url: u
+files: []" "$(add_checkout $'project:\n  # repositories\n  checkouts: []\nfiles: []\n' a git u '{}')"
+}
+
+test_config_remove_checkout_keeps_comments() {
+  assert_eq "project:
+  # repositories
+  checkouts:
+    - {path: b, vcs: git, url: v} # second
+files: []" "$(P=a edit_checkouts $'project:\n  # repositories\n  checkouts:\n    - {path: a, vcs: git, url: u}\n    - {path: b, vcs: git, url: v} # second\nfiles: []\n' 'del(.project.checkouts[] | select(.path == strenv(P)))')"
 }
 
 test_config_checkout_changes() {
@@ -93,4 +179,33 @@ test_config_checkout_replace_hint_quotes_options() {
   local output
   output="$(checkout_replace_hint demo a jj u '{"track":["it'"'"'s"]}' 2>&1)"
   assert_eq "{\"track\":[\"it's\"]}" "$(eval "printf '%s' ${output##*--options }")"
+}
+
+test_config_resolve_project_document() {
+  work_dir=""
+  opt_allow=""
+  init_refusals
+  local left right
+  left=$'project:\n  checkouts: []\nfiles:\n  # sessions\n  - pattern: a/**\n    strategy: left-else-right\n'
+  right=$'project:\n  checkouts: []\nfiles:\n  # store\n  - pattern: b\n    strategy: exclude # large\n'
+
+  opt_config_strategy=""
+  opt_files_strategy=concat-dedupe-left
+  assert_eq "project:
+  checkouts: []
+files:
+  # sessions
+  - pattern: a/**
+    strategy: left-else-right
+  # store
+  - pattern: b
+    strategy: exclude # large" "$(resolve_project_document "$left" "$right")"
+  assert_eq "" "$(cat "$refusals_file")"
+
+  opt_files_strategy=""
+  local output
+  output="$(resolve_project_document "$left" "$right" 2>&1)"
+  assert_contains "$output" "-- pattern: a/**"
+  assert_contains "$output" "+- pattern: b"
+  assert_contains "$(show_records <"$refusals_file")" "config|files differs: use --files-strategy <strategy>|not-allowable"
 }

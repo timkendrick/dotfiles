@@ -113,7 +113,7 @@ sub/.env left merged none write" "$(engine_actions)"
 }
 
 test_root_checkout_validation() {
-  assert_eq "" "$(project_yaml_errors $'checkouts:\n  - {path: ., vcs: git, url: u}\n')"
-  assert_contains "$(project_yaml_errors $'checkouts:\n  - {path: ., vcs: git, url: u}\n  - {path: a, vcs: git, url: v}\n')" \
+  assert_eq "" "$(project_definition_errors $'checkouts:\n  - {path: ., vcs: git, url: u}\n')"
+  assert_contains "$(project_definition_errors $'checkouts:\n  - {path: ., vcs: git, url: u}\n  - {path: a, vcs: git, url: v}\n')" \
     'a checkout at "." (the project root) must be the only checkout'
 }

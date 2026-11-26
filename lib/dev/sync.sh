@@ -167,7 +167,7 @@ cmd_project_status() {
   local label definition files endpoint
   label="$(current_side)"
   definition="$(project_definition "$name")"
-  files="$(project_config_key "$name" files)"
+  files="$(document_files_lines "$(project_document "$name")")"
   if project_running "$name"; then
     echo "container: running (a handoff requires a stopped container)"
     report_lost_files "$name"
@@ -202,9 +202,10 @@ cmd_project_status() {
 # diff and merge
 # ---------------------------------------------------------------------------
 
-# Resolve one key of the project config of two replicas
-# Prints the resolved text, or records a refusal and prints nothing.
-# Usage: resolve_control_object <key> <left-text> <right-text> <strategy> <flag> <validator>
+# Resolve one key of the project document of two replicas
+# Prints the resolved text, or records a refusal and prints nothing. The strategy and the validator
+# work on the texts. The renderer prints a text as YAML for the difference report.
+# Usage: resolve_control_object <key> <left-text> <right-text> <strategy> <flag> <validator> <renderer>
 resolve_control_object() {
   local key="$1"
   local left="$2"
@@ -212,6 +213,7 @@ resolve_control_object() {
   local strategy="$4"
   local flag="$5"
   local validator="$6"
+  local renderer="$7"
   if [[ "$left" == "$right" ]]; then
     printf '%s' "$left"
     return
@@ -219,7 +221,7 @@ resolve_control_object() {
   if [[ -z "$strategy" ]]; then
     {
       echo "config: $key differs:"
-      diff -u --label "left/$key" --label "right/$key" <(printf '%s\n' "$left") <(printf '%s\n' "$right") | sed 's/^/  /' || true
+      diff -u --label "left/$key" --label "right/$key" <("$renderer" "$left") <("$renderer" "$right") | sed 's/^/  /' || true
     } >&2
     add_refusal config "$key differs: use $flag <strategy>" not-allowable
     return
@@ -240,13 +242,40 @@ resolve_control_object() {
   printf '%s' "$result"
 }
 
-# Select a side, check that a project exists, and print its config data
-side_project_config() {
+# Select a side, check that a project exists, and print its valid project document
+side_project_document() {
   local side="$1"
   local name="$2"
   select_side "$side"
   require_project "$name"
-  project_config_data "$name"
+  local document
+  document="$(normalize_document "$(project_document "$name")")"
+  validate_project_document "$name on $side" "$document"
+  printf '%s\n' "$document"
+}
+
+print_text() {
+  printf '%s\n' "$1"
+}
+
+# Resolve the project documents of two replicas, and print the resolved document
+# Usage: resolve_project_document <left-document> <right-document>
+resolve_project_document() {
+  local left="$1"
+  local right="$2"
+  if [[ "$left" == "$right" ]]; then
+    printf '%s\n' "$left"
+    return
+  fi
+  local project_yaml files
+  project_yaml="$(resolve_control_object project \
+    "$(document_project_yaml "$left")" "$(document_project_yaml "$right")" \
+    "$opt_config_strategy" --config-strategy project_definition_errors print_text)"
+  files="$(resolve_control_object files \
+    "$(document_files_lines "$left")" "$(document_files_lines "$right")" \
+    "$opt_files_strategy" --files-strategy files_rules_errors files_lines_to_yaml)"
+  [[ ! -s "$refusals_file" ]] || return 0
+  assemble_document "$project_yaml" "$(files_lines_to_yaml "$files")"
 }
 
 # Usage: cmd_project_merge <name> diff|merge
@@ -256,24 +285,21 @@ cmd_project_merge() {
   validate_project_name "$name"
   require_sides --left "$opt_left" --right "$opt_right"
   init_refusals
-  local left_data right_data
-  left_data="$(side_project_config "$opt_left" "$name")"
-  right_data="$(side_project_config "$opt_right" "$name")"
+  local left_document right_document
+  left_document="$(side_project_document "$opt_left" "$name")"
+  right_document="$(side_project_document "$opt_right" "$name")"
 
-  local project_yaml files
+  local document files
   echo "config"
-  project_yaml="$(resolve_control_object project.yaml \
-    "$(jq --raw-output '."project.yaml"' <<<"$left_data")" "$(jq --raw-output '."project.yaml"' <<<"$right_data")" \
-    "$opt_config_strategy" --config-strategy project_yaml_errors)"
-  files="$(resolve_control_object files \
-    "$(jq --raw-output '.files' <<<"$left_data")" "$(jq --raw-output '.files' <<<"$right_data")" \
-    "$opt_files_strategy" --files-strategy files_rules_errors)"
+  document="$(resolve_project_document "$left_document" "$right_document")"
   if [[ -s "$refusals_file" ]]; then
     check_refusals "project $mode"
   fi
-  echo "  project.yaml and files resolved"
+  validate_project_document "$name (merged)" "$document"
+  echo "  project and files resolved"
   local definition
-  definition="$(printf '%s\n' "$project_yaml" | yaml_to_json)"
+  definition="$(document_definition "$document")"
+  files="$(document_files_lines "$document")"
 
   local left right
   select_side "$opt_left"
@@ -302,9 +328,9 @@ cmd_project_merge() {
   local side
   for side in "$opt_left" "$opt_right"; do
     select_side "$side"
-    if [[ "$(project_config_key "$name" project.yaml)" != "$project_yaml" || "$(project_config_key "$name" files)" != "$files" ]]; then
+    if [[ "$(normalize_document "$(project_document "$name")")" != "$document" ]]; then
       log "Writing the merged config of $name to $side"
-      write_project_config "$name" "$project_yaml" "$files"
+      write_project_config "$name" "$document"
       regenerate_project_deployment "$name"
     fi
   done
@@ -373,7 +399,7 @@ merge_changed_files() {
 }
 
 # Snapshot of a project replica, set by read_project_source
-source_project_yaml=""
+source_document=""
 source_files=""
 source_definition=""
 source_secret=""
@@ -382,16 +408,22 @@ source_ssh_authorized_keys=""
 source_size=""
 source_endpoint=""
 
+# Validate a project document and record it as the config of the source
+# Usage: read_source_document <document> <label>
+read_source_document() {
+  source_document="$1"
+  validate_project_document "$2" "$source_document"
+  source_files="$(document_files_lines "$source_document")"
+  source_definition="$(document_definition "$source_document")"
+}
+
 # Check a stopped project replica on the current side as the source of a handoff or a backup, and
 # record its config, its secrets and its volume size
 read_project_source() {
   local name="$1"
   local label="$2"
   require_project "$name"
-  source_project_yaml="$(project_config_key "$name" project.yaml)"
-  source_files="$(project_config_key "$name" files)"
-  validate_project_config "$name on $label" "$source_project_yaml" "$source_files"
-  source_definition="$(project_definition "$name")"
+  read_source_document "$(project_document "$name")" "$name on $label"
   source_secret="$(secret_data "$(project_secret "$name")")"
   require_project_ssh_identity "$name"
   source_ssh_identity="$(secret_data "$(project_ssh_identity_secret "$name")")"
@@ -441,7 +473,7 @@ write_project_target() {
   local trigger="$3"
   ensure_namespace
   log "Writing the config and the secrets of $name to $(current_side)"
-  write_project_config "$name" "$source_project_yaml" "$source_files"
+  write_project_config "$name" "$source_document"
   write_project_secret "$name" "$source_secret"
   write_secret_data "$(project_ssh_identity_secret "$name")" "$source_ssh_identity" "$PROJECT_LABEL=$name"
   write_secret_data "$(project_ssh_authorized_keys_secret "$name")" "$source_ssh_authorized_keys" "$PROJECT_LABEL=$name"

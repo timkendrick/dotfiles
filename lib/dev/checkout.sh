@@ -77,20 +77,20 @@ run_sync_hooks() {
   fi
 }
 
-# Print the project.yaml of a project with a changed checkout list
-# Usage: edit_checkouts <project-yaml> <yq-expression>, with P, V, U and O in the environment
+# Print a project document with a changed checkout list
+# Usage: edit_checkouts <document> <yq-expression>, with P, V, U and O in the environment
 edit_checkouts() {
   yq "$2" <<<"$1"
 }
 
-# Print the project.yaml of a project with an added checkout. An empty options object is omitted.
-# Usage: add_checkout <project-yaml> <path> <vcs> <url> <options>
+# Print a project document with an added checkout. An empty options object is omitted.
+# Usage: add_checkout <document> <path> <vcs> <url> <options>
 add_checkout() {
   local checkout='{"path": strenv(P), "vcs": strenv(V), "url": strenv(U)}'
   if [[ "$(jq 'length' <<<"$5")" -gt 0 ]]; then
     checkout+=' + (strenv(O) | from_json | {"options": .} | ... style="")'
   fi
-  P="$2" V="$3" U="$4" O="$5" edit_checkouts "$1" ".checkouts = ((.checkouts // []) + [$checkout])"
+  P="$2" V="$3" U="$4" O="$5" edit_checkouts "$1" ".project.checkouts = ((.project.checkouts // []) + [$checkout])"
 }
 
 require_no_checkout() {
@@ -107,14 +107,17 @@ require_checkout() {
     || die "the project has no checkout at $path"
 }
 
-# Validate a changed project.yaml and store it
-store_project_yaml() {
-  local name="$1"
-  local project_yaml="$2"
+# Exit with an error if a project document with a changed checkout list is not valid
+require_valid_checkouts() {
   local errors
-  errors="$(project_yaml_errors "$project_yaml")"
+  errors="$(project_document_errors "$1")"
   [[ -z "$errors" ]] || die "invalid checkout: $(printf '%s' "$errors" | tr '\n' ' ')"
-  write_project_config "$name" "$project_yaml" "$(project_config_key "$name" files)"
+}
+
+# Validate a project document with a changed checkout list and store it
+store_project_document() {
+  require_valid_checkouts "$2"
+  write_project_config "$1" "$2"
 }
 
 cmd_checkout_add() {
@@ -125,13 +128,11 @@ cmd_checkout_add() {
   local options="${opt_options:-"{}"}"
   [[ "$(jq --raw-output 'type' <<<"$options" 2>/dev/null)" == object ]] || die "--options: expected a JSON object"
   options="$(jq --compact-output . <<<"$options")"
-  local definition project_yaml
+  local definition document
   definition="$(project_definition "$name")"
   require_no_checkout "$definition" "$path"
-  project_yaml="$(add_checkout "$(project_config_key "$name" project.yaml)" "$path" "$opt_vcs" "$opt_url" "$options")"
-  local errors
-  errors="$(project_yaml_errors "$project_yaml")"
-  [[ -z "$errors" ]] || die "invalid checkout: $(printf '%s' "$errors" | tr '\n' ' ')"
+  document="$(add_checkout "$(project_document "$name")" "$path" "$opt_vcs" "$opt_url" "$options")"
+  require_valid_checkouts "$document"
 
   local endpoint root state
   open_project_endpoint "$name" endpoint
@@ -151,7 +152,7 @@ cmd_checkout_add() {
   fi
   log "Cloning $opt_url into $path"
   endpoint_exec "$endpoint" clone "$root" "$path" "$opt_vcs" "$opt_url" "$options" || die "cannot clone $opt_url into $path"
-  store_project_yaml "$name" "$project_yaml"
+  store_project_document "$name" "$document"
   log "Added checkout $path to $name"
 
   ensure_work_dir
@@ -202,7 +203,7 @@ cmd_checkout_adopt() {
   local options
   options="$(endpoint_exec "$endpoint" adapter "$vcs" options "$root/$path" "$url")" \
     || die "cannot read the options of $path"
-  store_project_yaml "$name" "$(add_checkout "$(project_config_key "$name" project.yaml)" "$path" "$vcs" "$url" "$options")"
+  store_project_document "$name" "$(add_checkout "$(project_document "$name")" "$path" "$vcs" "$url" "$options")"
   log "Adopted $path as a $vcs checkout of $name with the remote $url"
   [[ "$(jq 'length' <<<"$options")" -eq 0 ]] || log "Options from the repository config: $options"
 }
@@ -214,8 +215,8 @@ cmd_checkout_remove() {
   local definition
   definition="$(project_definition "$name")"
   require_checkout "$definition" "$path"
-  local project_yaml
-  project_yaml="$(P="$path" edit_checkouts "$(project_config_key "$name" project.yaml)" 'del(.checkouts[] | select(.path == strenv(P)))')"
+  local document
+  document="$(P="$path" edit_checkouts "$(project_document "$name")" 'del(.project.checkouts[] | select(.path == strenv(P)))')"
   if [[ "$opt_keep_files" == false ]]; then
     local endpoint
     open_project_endpoint "$name" endpoint
@@ -229,7 +230,7 @@ cmd_checkout_remove() {
       endpoint_exec "$endpoint" remove "$(endpoint_root "$endpoint")" "$path"
     fi
   fi
-  store_project_yaml "$name" "$project_yaml"
+  store_project_document "$name" "$document"
   log "Removed checkout $path from $name"
 }
 

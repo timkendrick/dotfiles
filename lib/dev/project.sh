@@ -5,7 +5,7 @@ PROJECT_NAME_PATTERN='^[a-z0-9]([-a-z0-9]{0,28}[a-z0-9])?$'
 STORAGE_SIZE_PATTERN='^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$'
 # Prefix of the error lines that "project edit" adds to the editor contents
 EDIT_ERROR_PREFIX="# dev error: "
-DEFAULT_PROJECT_YAML="checkouts: []"
+DEFAULT_PROJECT_DOCUMENT=$'project:\n  checkouts: []\nfiles: []'
 
 validate_project_name() {
   [[ "$1" =~ $PROJECT_NAME_PATTERN ]] \
@@ -25,17 +25,12 @@ require_project() {
   project_exists "$1" || die "project $1 does not exist in namespace $namespace of $(resolve_context)"
 }
 
-# Print the data of the project ConfigMap as JSON: {"project.yaml": ..., "files": ...}
-project_config_data() {
-  kube get configmap "$(project_resource "$1")" --output json | jq '.data // {} | {"project.yaml": (."project.yaml" // ""), files: (.files // "")}'
+# Print the project document of a project: a YAML mapping with the keys "project" and "files"
+project_document() {
+  kube get configmap "$(project_resource "$1")" --output json | jq --raw-output '.data."project.yaml" // ""'
 }
 
-# Print one key of the project ConfigMap
-project_config_key() {
-  project_config_data "$1" | jq --raw-output --arg key "$2" '.[$key]'
-}
-
-# Print a project.yaml document as JSON. An empty document is an empty object.
+# Print a YAML document as JSON. An empty document is an empty object.
 yaml_to_json() {
   local json
   json="$(yq --output-format=json '.' -)" || return 1
@@ -46,29 +41,99 @@ yaml_to_json() {
   fi
 }
 
-# Print the project definition (project.yaml) of a project as JSON
+# Print the project definition (the "project" key of the project document) of a project as JSON
 project_definition() {
-  project_config_key "$1" project.yaml | yaml_to_json || die "the project.yaml of $1 is not valid YAML"
+  document_definition "$(project_document "$1")" || die "the project document of $1 is not valid YAML"
+}
+
+# Print the "project" key of a project document as JSON
+document_definition() {
+  document_project_yaml "$1" | yaml_to_json
+}
+
+# Print the "project" key of a project document as YAML
+document_project_yaml() {
+  yq '.project // {}' <<<"$1"
+}
+
+# Print the file rules of a project document as lines of "<pattern> <strategy>"
+# The comments of the rules become "#" lines before a rule, a "# <comment>" after a rule, or "#"
+# lines after the last rule.
+document_files_lines() {
+  yq --output-format=json '{
+    "rules": ((.files // []) | map({
+      "pattern": .pattern,
+      "strategy": .strategy,
+      "head": ([., (.. | key)] | map(head_comment)),
+      "line": ([.., (.. | key)] | map(line_comment)),
+      "foot": ([.., (.. | key)] | map(foot_comment))
+    })),
+    "trailing": (.files | key | foot_comment)
+  }' <<<"$1" | jq --raw-output '
+    def comment_lines: map(select(. != "") | split("\n")[]) | map("# " + .)[];
+    (.rules[] | (
+      (.head | comment_lines),
+      ([.pattern, .strategy] | join(" "))
+        + (.line | map(select(. != "")) | if length > 0 then "  # " + join("; ") else "" end),
+      (.foot | comment_lines)
+    )),
+    ([.trailing] | comment_lines)
+  '
+}
+
+# Print a list of file rules as YAML, from lines of "<pattern> <strategy>"
+# This reverses document_files_lines: "#" lines before a rule become its head comment, and a
+# "# <comment>" after a rule becomes its line comment.
+files_lines_to_yaml() {
+  local line pattern strategy comment yaml="" rules=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^[[:space:]]*$ ]]; then
+      continue
+    fi
+    if [[ "$line" =~ ^[[:space:]]*(#.*)$ ]]; then
+      yaml+="${BASH_REMATCH[1]}"$'\n'
+      continue
+    fi
+    read -r pattern strategy comment <<<"$line"
+    yaml+="- pattern: $(jq --null-input --arg value "$pattern" '$value')"$'\n'
+    yaml+="  strategy: $(jq --null-input --arg value "$strategy" '$value') $comment"$'\n'
+    rules=$((rules + 1))
+  done <<<"$1"
+  if [[ "$rules" -eq 0 ]]; then
+    printf '%s[]\n' "$yaml"
+  else
+    yq '.. style=""' <<<"$yaml"
+  fi
+}
+
+# Print a project document with the "project" and "files" keys from YAML texts
+# Usage: assemble_document <project-yaml> <files-yaml>
+assemble_document() {
+  local project_yaml="${1:-"{}"}"
+  local files_yaml="${2:-"[]"}"
+  local indent=$'\n  '
+  normalize_document "$(printf 'project:\n  %s\nfiles:\n  %s\n' "${project_yaml//$'\n'/$indent}" "${files_yaml//$'\n'/$indent}")"
+}
+
+# Print a project document in the layout of yq. The comments remain.
+normalize_document() {
+  yq '.' <<<"$1"
 }
 
 # Write the project ConfigMap
 write_project_config() {
   local name="$1"
-  local project_yaml="$2"
-  local files="$3"
-  local newline=$'\n'
-  [[ -z "$project_yaml" || "$project_yaml" == *"$newline" ]] || project_yaml+="$newline"
-  [[ -z "$files" || "$files" == *"$newline" ]] || files+="$newline"
+  local document
+  document="$(normalize_document "$2")"
   jq --null-input \
     --arg name "$(project_resource "$name")" \
-    --arg project_yaml "$project_yaml" \
-    --arg files "$files" \
+    --arg document "$document"$'\n' \
     --argjson labels "$(project_pod_labels "$name" config)" \
     '{
       apiVersion: "v1",
       kind: "ConfigMap",
       metadata: {name: $name, labels: $labels},
-      data: {"project.yaml": $project_yaml, files: $files}
+      data: {"project.yaml": $document}
     }' | kube apply --filename - >/dev/null
 }
 
@@ -81,8 +146,8 @@ executable_names() {
   return 0
 }
 
-# Print the errors of a project.yaml document, one per line
-project_yaml_errors() {
+# Print the errors of a project definition in YAML, one per line
+project_definition_errors() {
   local text="$1"
   local json
   if ! json="$(printf '%s\n' "$text" | yaml_to_json 2>&1)"; then
@@ -170,7 +235,7 @@ project_yaml_errors() {
   ' <<<"$json")
 }
 
-# Print the errors of a files rule list, one per line
+# Print the errors of the file rules in the line format of document_files_lines, one per line
 files_rules_errors() {
   local text="$1"
   local line_number=0 line pattern strategy extra
@@ -178,8 +243,8 @@ files_rules_errors() {
     line_number=$((line_number + 1))
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     read -r pattern strategy extra <<<"$line"
-    if [[ -z "$strategy" || -n "$extra" ]]; then
-      echo "line $line_number: expected \"<pattern> <strategy>\""
+    if [[ -z "$strategy" || "$strategy" == \#* || ( -n "$extra" && "$extra" != \#* ) ]]; then
+      echo "line $line_number: expected \"<pattern> <strategy> [# <comment>]\""
       continue
     fi
     [[ "$pattern" != !* ]] || echo "line $line_number: negated patterns are not supported: $pattern"
@@ -189,18 +254,76 @@ files_rules_errors() {
   done <<<"$text"
 }
 
+# Print the errors of the "files" key of a project document, given as JSON, one per line
+files_list_errors() {
+  local strategies
+  strategies="$(executable_names "$STRATEGIES_PATH" | jq --raw-input --slurp 'split("\n") | map(select(. != ""))')"
+  jq --raw-output --argjson strategies "$strategies" --arg rs "$RS" --arg us "$US" '
+    if type != "array" then ["files: expected a list"]
+    else
+      to_entries | map(
+        .key as $index | .value as $rule | "files[\($index)]" as $where
+        | if ($rule | type) != "object" then ["\($where): expected a mapping"]
+          else
+            [$rule | keys[] | select(IN("pattern", "strategy") | not) | "\($where): unknown field: \(.)"]
+            + [("pattern", "strategy") as $field | select($rule | has($field) | not) | "\($where): missing field: \($field)"]
+            + (if $rule | has("pattern") then
+                $rule.pattern as $pattern
+                | if ($pattern | type) != "string" or $pattern == "" then ["\($where).pattern: expected a non-empty string"]
+                  elif $pattern | test("\\s") then ["\($where).pattern: patterns cannot contain whitespace: \($pattern)"]
+                  elif $pattern | startswith("!") then ["\($where).pattern: negated patterns are not supported: \($pattern)"]
+                  elif $pattern == "/" or ($pattern | contains($rs) or contains($us)) then ["\($where).pattern: invalid pattern: \($pattern)"]
+                  else [] end
+              else [] end)
+            + (if $rule | has("strategy") then
+                $rule.strategy as $strategy
+                | if ($strategy | type) != "string" or $strategy == "" then ["\($where).strategy: expected a non-empty string"]
+                  elif ($strategies | index($strategy)) == null then ["\($where).strategy: unknown strategy: \($strategy)"]
+                  else [] end
+              else [] end)
+          end
+      ) | add // []
+    end
+    | .[]
+  ' <<<"$1"
+}
+
+# Print the errors of a project document, one per line
+project_document_errors() {
+  local text="$1"
+  local json
+  if ! json="$(yq --output-format=json '.' <<<"$text" 2>&1)"; then
+    echo "invalid YAML: $(printf '%s' "$json" | tr '\n' ' ')"
+    return
+  fi
+  if [[ "$(jq --raw-output 'type' <<<"${json:-null}")" != object ]]; then
+    echo "the document must be a mapping with the keys project and files"
+    return
+  fi
+  jq --raw-output '
+    [keys[] | select(IN("project", "files") | not) | "unknown field: \(.)"]
+    + [("project", "files") as $field | select(has($field) | not) | "missing field: \($field)"]
+    | .[]
+  ' <<<"$json"
+  if jq --exit-status 'has("project")' <<<"$json" >/dev/null; then
+    project_definition_errors "$(document_project_yaml "$text")" | sed 's/^/project: /'
+  fi
+  if jq --exit-status 'has("files")' <<<"$json" >/dev/null; then
+    files_list_errors "$(jq '.files' <<<"$json")"
+  fi
+}
+
 # Return 0 if a strategy exists in the local strategies directory
 is_strategy() {
   [[ "$1" =~ ^[A-Za-z0-9._-]+$ && -f "$STRATEGIES_PATH/$1" && -x "$STRATEGIES_PATH/$1" ]]
 }
 
-# Exit with an error if a project config is not valid
-validate_project_config() {
+# Exit with an error if a project document is not valid
+validate_project_document() {
   local label="$1"
-  local project_yaml="$2"
-  local files="$3"
+  local document="$2"
   local errors
-  errors="$(project_yaml_errors "$project_yaml"; files_rules_errors "$files" | sed 's/^/files: /')"
+  errors="$(project_document_errors "$document")"
   [[ -z "$errors" ]] && return 0
   log "Error: invalid config of project $label:"
   printf '%s\n' "$errors" | sed 's/^/  /' >&2
@@ -210,6 +333,11 @@ validate_project_config() {
 # Print the checkouts of a project definition as lines of "<path><TAB><vcs><TAB><url>"
 definition_checkouts() {
   jq --raw-output '.checkouts // [] | .[] | [.path, .vcs, .url] | join("\t")' <<<"$1"
+}
+
+# Print a project template with an empty project definition and an empty rule list for the missing keys
+fill_document_defaults() {
+  printf '%s' "$1" | yq '.project = (.project // {"checkouts": []}) | .files = (.files // [])'
 }
 
 # ---------------------------------------------------------------------------
@@ -223,7 +351,7 @@ cmd_project_create() {
   [[ "$opt_storage" =~ $STORAGE_SIZE_PATTERN ]] || die "invalid storage size: $opt_storage"
   ! project_exists "$name" || die "project $name already exists"
 
-  local project_yaml="$DEFAULT_PROJECT_YAML" files=""
+  local document="$DEFAULT_PROJECT_DOCUMENT"
   if [[ -n "$opt_template" ]]; then
     local template_path="$opt_template" template_label="$opt_template"
     if [[ "$opt_template" == "-" ]]; then
@@ -233,17 +361,9 @@ cmd_project_create() {
     [[ -r "$template_path" ]] || die "template not found: $opt_template"
     local template
     template="$(cat "$template_path")" || die "failed to read template: $opt_template"
-    local unknown
-    unknown="$(yq '. // {} | keys | .[] | select(. != "project" and . != "files")' <<<"$template")" \
-      || die "$template_label is not valid YAML"
-    [[ -z "$unknown" ]] || die "$template_label: unknown fields: $(echo "$unknown" | xargs)"
-    [[ "$(yq '.files | type' <<<"$template")" =~ ^\!\!(str|null)$ ]] || die "$template_label: files: expected a string"
-    if [[ "$(yq '.project | type' <<<"$template")" != '!!null' ]]; then
-      project_yaml="$(yq '.project' <<<"$template")"
-    fi
-    files="$(yq '.files // ""' <<<"$template")"
+    document="$(fill_document_defaults "$template")" || die "$template_label is not valid YAML"
   fi
-  validate_project_config "$name" "$project_yaml" "$files"
+  validate_project_document "$name" "$document"
   local authorized_key_path="${opt_ssh_authorized_key:-$(default_ssh_public_key)}" authorized_key=""
   if [[ -n "$authorized_key_path" ]]; then
     authorized_key="$(read_public_key_file "$authorized_key_path")"
@@ -252,7 +372,7 @@ cmd_project_create() {
   ensure_namespace
   log "Creating project $name with a $opt_storage volume"
   create_project_volume "$name" "$opt_storage"
-  write_project_config "$name" "$project_yaml" "$files"
+  write_project_config "$name" "$document"
   write_project_authorized_keys "$name" "$authorized_key"
   if [[ -n "$authorized_key" ]]; then
     log "Authorized $authorized_key_path for SSH logins"
@@ -261,7 +381,7 @@ cmd_project_create() {
   fi
   generate_project_ssh_identity "$name"
   log_new_ssh_identity "$name"
-  checkout_sync_hints "$name" "$DEFAULT_PROJECT_YAML" "$project_yaml"
+  checkout_sync_hints "$name" "$(document_project_yaml "$DEFAULT_PROJECT_DOCUMENT")" "$(document_project_yaml "$document")"
   log "Run \"dev project start --project $name\" to start the project container"
 }
 
@@ -316,12 +436,7 @@ cmd_project_list() {
 cmd_project_show() {
   local name="$1"
   require_project "$name"
-  local data
-  data="$(project_config_data "$name")"
-  echo "# project.yaml"
-  jq --join-output '."project.yaml"' <<<"$data"
-  echo "# files"
-  jq --join-output '.files' <<<"$data"
+  project_document "$name"
 }
 
 # Open text in the editor until it passes validation, and print the result
@@ -346,33 +461,22 @@ edit_until_valid() {
 cmd_project_edit() {
   local name="$1"
   require_project "$name"
-  local data project_yaml files
-  data="$(project_config_data "$name")"
-  project_yaml="$(jq --raw-output '."project.yaml"' <<<"$data")"
-  files="$(jq --raw-output '.files' <<<"$data")"
-  local edited
-  if [[ "$opt_files" == true ]]; then
-    edited="$(edit_until_valid files_rules_errors "$files")"
-    if [[ "$edited" == "$files" ]]; then
-      log "No changes"
-      return
-    fi
-    write_project_config "$name" "$project_yaml" "$edited"
-    log "Updated the file rules of $name"
-  else
-    edited="$(edit_until_valid project_yaml_errors "$project_yaml")"
-    if [[ "$edited" == "$project_yaml" ]]; then
-      log "No changes"
-      return
-    fi
-    write_project_config "$name" "$edited" "$files"
-    log "Updated the project.yaml of $name"
-    checkout_sync_hints "$name" "$project_yaml" "$edited"
+  local document edited
+  document="$(normalize_document "$(project_document "$name")")"
+  edited="$(normalize_document "$(edit_until_valid project_document_errors "$document")")"
+  if [[ "$edited" == "$document" ]]; then
+    log "No changes"
+    return
+  fi
+  write_project_config "$name" "$edited"
+  log "Updated the config of $name"
+  if [[ "$(document_definition "$edited")" != "$(document_definition "$document")" ]]; then
+    checkout_sync_hints "$name" "$(document_project_yaml "$document")" "$(document_project_yaml "$edited")"
     regenerate_project_deployment "$name"
   fi
 }
 
-# Log how to apply the added or changed checkouts of an edited project.yaml
+# Log how to apply the added or changed checkouts of an edited project definition
 # Usage: checkout_sync_hints <project> <old-project-yaml> <new-project-yaml>
 checkout_sync_hints() {
   local name="$1"
@@ -402,7 +506,7 @@ checkout_sync_hints() {
 }
 
 # Print "<change> TAB <path> TAB <vcs> TAB <url> TAB <options>" for each added or changed checkout
-# of a new project.yaml, where <change> is "vcs", "url" or "sync" (added, or new options)
+# of a new project definition, where <change> is "vcs", "url" or "sync" (added, or new options)
 checkout_changes() {
   jq --raw-output --null-input --argjson old "$(printf '%s\n' "$1" | yaml_to_json)" \
     --argjson new "$(printf '%s\n' "$2" | yaml_to_json)" '
@@ -471,9 +575,7 @@ cmd_project_start() {
     [[ "$opt_ssh_port" =~ ^[0-9]+$ ]] || die "invalid SSH port: $opt_ssh_port"
     set_setting "ssh-port.$name" "$opt_ssh_port"
   fi
-  local data
-  data="$(project_config_data "$name")"
-  validate_project_config "$name" "$(jq --raw-output '."project.yaml"' <<<"$data")" "$(jq --raw-output '.files' <<<"$data")"
+  validate_project_document "$name" "$(project_document "$name")"
   [[ -n "$(project_volume_size "$name")" ]] || die "project $name has no volume $(project_resource "$name")"
 
   ensure_namespace
