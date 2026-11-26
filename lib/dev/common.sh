@@ -41,6 +41,15 @@ confirm_deletion() {
   fi
 }
 
+# Wait for Enter before a change. Ctrl+C aborts.
+confirm_continue() {
+  local message="$1"
+  [[ "$opt_yes" == false ]] || return 0
+  log "$message"
+  log "Press Enter to continue, or Ctrl+C to abort."
+  read -r _ </dev/tty || die "cannot read the confirmation from the terminal: use --yes"
+}
+
 # Print a string as a DNS label: lowercase letters, digits and hyphens
 # Everything from the first @ is removed (e.g. "Jane.Doe@corp.example" becomes "jane-doe").
 dns_label() {

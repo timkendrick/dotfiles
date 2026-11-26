@@ -50,3 +50,34 @@ test_workload_project_ssh_secrets() {
     assert_contains "$secrets" "ssh-authorized-keys=dev-project-grfn-ssh-authorized-keys"
   done
 }
+
+test_workload_explicit_definition() {
+  stub_pod_spec_inputs '{"env": {"A": "stored"}, "secrets": ["stored-secret"]}'
+  local deployment
+  deployment="$(project_deployment grfn 1 '{"env": {"A": "edited"}, "secrets": ["edited-secret"]}')"
+  assert_eq edited "$(jq --raw-output '.spec.template.spec.containers[0].env[] | select(.name == "A") | .value' <<<"$deployment")"
+  assert_contains "$(jq --raw-output '.spec.template.spec.volumes[].secret.secretName // empty' <<<"$deployment")" edited-secret
+  assert_not_contains "$deployment" stored
+}
+
+# shellcheck disable=SC2329
+test_workload_deployment_change_restarts() {
+  stub_pod_spec_inputs '{"env": {"A": "stored"}}'
+  stub_running=true
+  stub_replicas=1
+  project_running() { [[ "$stub_running" == true ]]; }
+  project_replicas() { echo "$stub_replicas"; }
+  kube() {
+    case "$1" in
+      get) project_deployment grfn 1 ;;
+      apply) cat ;;
+    esac
+  }
+  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "stored"}}'
+  assert_status 0 deployment_change_restarts grfn '{"env": {"A": "edited"}}'
+  stub_replicas=0
+  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "edited"}}'
+  stub_replicas=1
+  stub_running=false
+  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "edited"}}'
+}

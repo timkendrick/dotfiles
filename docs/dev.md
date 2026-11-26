@@ -198,7 +198,7 @@ The project container also gets these env vars:
 dev project create --project grfn --storage 50Gi [--template <file>] [--ssh-authorized-key <file>]
 dev project list                       # projects, container state and volume size
 dev project show --project grfn        # print the project config
-dev project edit --project grfn        # edit the project config
+dev project edit --project grfn [--yes]  # edit the project config
 dev project start --project grfn
 dev project stop --project grfn
 dev project restart --project grfn
@@ -213,6 +213,7 @@ dev project delete --project grfn [--keep-volume]
 - `create` does not clone the checkouts of the template. It prints a `checkout sync` command for each of them. Add the public key to the git hosts before you run them.
 - `edit` validates the result. On an error, it reopens the editor with the errors at the top.
 - `edit` regenerates the project Deployment only if the `project` key changed. A change to the file rules applies at the next merge, handoff or backup.
+- If the change restarts the running project container, `edit` prints the difference and waits for Enter. Ctrl+C discards the change. `--yes` skips the wait. A change to `env` or `secrets` restarts the container. A change to `hooks` or `checkouts` does not.
 - `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev image build`.
 - `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
 - `stop` scales the Deployment to zero. The volume and the config remain.

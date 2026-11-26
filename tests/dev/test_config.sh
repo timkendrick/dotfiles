@@ -233,3 +233,51 @@ files:
   right=$'# other\nproject:\n  checkouts: []\n# other rules\nfiles: # list\n  - pattern: b\n    strategy: left\n'
   assert_eq "$expected" "$(resolve_project_document "$left" "$right")" "the comments of the left side win"
 }
+
+# Stub the cluster access of "project edit". The editor prints the file edited.yaml.
+# shellcheck disable=SC2329
+setup_project_edit() {
+  stored=$'project:\n  env: {A: "1"}\nfiles: []\n'
+  stub_restarts=false
+  DOTFILES_PATH="$PWD/fake"
+  mkdir -p fake/bin
+  printf '#!/usr/bin/env bash\ncat >/dev/null\ncat "%s/edited.yaml"\n' "$PWD" >fake/bin/edit
+  chmod +x fake/bin/edit
+  require_project() { :; }
+  project_document() { printf '%s' "$stored"; }
+  deployment_change_restarts() { [[ "$stub_restarts" == true ]]; }
+  write_project_config() { echo written >>calls; }
+  regenerate_project_deployment() { echo regenerated >>calls; }
+  confirm_continue() { echo "confirm: $1" >>calls; [[ "$stub_confirm" == true ]] || exit 1; }
+}
+
+test_config_edit_confirms_a_restart() {
+  setup_project_edit
+  stub_confirm=true
+  printf 'project:\n  env: {A: "2"}\nfiles: []\n' >edited.yaml
+  local output
+  output="$(cmd_project_edit demo 2>&1)"
+  assert_eq "written
+regenerated" "$(cat calls)" "no restart, no confirmation"
+
+  rm calls
+  stub_restarts=true
+  output="$(cmd_project_edit demo 2>&1)"
+  assert_contains "$output" '+  env: {A: "2"}'
+  assert_eq "confirm: This will restart the running container to apply the change: demo
+written
+regenerated" "$(cat calls)"
+
+  rm calls
+  stub_confirm=false
+  assert_status 1 cmd_project_edit demo
+  assert_eq "confirm: This will restart the running container to apply the change: demo" "$(cat calls)" "an abort stores nothing"
+}
+
+test_config_edit_of_the_rules_does_not_regenerate() {
+  setup_project_edit
+  stub_restarts=true
+  printf 'project:\n  env: {A: "1"}\nfiles:\n  - pattern: a\n    strategy: left\n' >edited.yaml
+  cmd_project_edit demo 2>/dev/null
+  assert_eq written "$(cat calls)"
+}

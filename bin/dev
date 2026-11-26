@@ -90,8 +90,10 @@ Project commands:
   project list               List the projects
   project show --project <name>
                              Print the project config (the keys "project" and "files")
-  project edit --project <name>
-                             Edit the project config in the editor
+  project edit --project <name> [--yes]
+                             Edit the project config in the editor. If the change restarts the
+                             running project container, print the change and wait for Enter
+                             (--yes skips the wait).
   project delete --project <name> [--keep-volume] [--yes]
                              Delete the project resources
   project start --project <name> [options]
@@ -287,6 +289,7 @@ command_options() {
     "namespace backup create") echo "--overwrite" ;;
     "namespace backup restore") echo "--force --yes --node" ;;
     "project create") echo "--storage --template --ssh-authorized-key" ;;
+    "project edit") echo "--yes" ;;
     "project delete") echo "--keep-volume --yes" ;;
     "project start") echo "--ssh-port --node --registry-port" ;;
     "project port-forward") echo "--address" ;;

@@ -53,6 +53,7 @@ _dev_command_options() {
     "namespace backup create") print -- --overwrite ;;
     "namespace backup restore") print -- --force --yes --node ;;
     "project create") print -- --storage --template --ssh-authorized-key ;;
+    "project edit") print -- --yes ;;
     "project delete") print -- --keep-volume --yes ;;
     "project start") print -- --ssh-port --node --registry-port ;;
     "project port-forward") print -- --address ;;

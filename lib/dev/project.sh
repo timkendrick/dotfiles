@@ -129,6 +129,7 @@ document_key_comments() {
 # Print a project document with the comments of document_key_comments
 # Usage: apply_key_comments <document> <comments>
 apply_key_comments() {
+  # shellcheck disable=SC2016
   COMMENTS="$2" yq '
     (strenv(COMMENTS) | from_json) as $comments
     | . head_comment = $comments.document
@@ -490,10 +491,17 @@ cmd_project_edit() {
     log "No changes"
     return
   fi
+  local definition edited_definition
+  definition="$(document_definition "$document")"
+  edited_definition="$(document_definition "$edited")"
+  if [[ "$edited_definition" != "$definition" ]] && deployment_change_restarts "$name" "$edited_definition"; then
+    diff -u --label "$name (stored)" --label "$name (edited)" <(print_text "$document") <(print_text "$edited") >&2 || true
+    confirm_continue "This will restart the running container to apply the change: $name"
+  fi
   write_project_config "$name" "$edited"
   log "Updated the config of $name"
-  if [[ "$(document_definition "$edited")" != "$(document_definition "$document")" ]]; then
-    checkout_sync_hints "$name" "$(document_definition "$document")" "$(document_definition "$edited")"
+  if [[ "$edited_definition" != "$definition" ]]; then
+    checkout_sync_hints "$name" "$definition" "$edited_definition"
     regenerate_project_deployment "$name"
   fi
 }

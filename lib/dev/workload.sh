@@ -81,10 +81,13 @@ ensure_buildkitd_config() {
 # ---------------------------------------------------------------------------
 
 # Print the names of the secrets that a project container mounts as env var directories, one per line
+# Usage: project_env_secrets <name> [<definition>]
+# The definition defaults to the stored project definition.
 project_env_secrets() {
   local name="$1"
+  local definition="${2:-$(project_definition "$name")}"
   local config_secrets
-  config_secrets="$(project_definition "$name" | jq --raw-output '.secrets // [] | .[]')"
+  config_secrets="$(jq --raw-output '.secrets // [] | .[]' <<<"$definition")"
   {
     echo "$DEFAULT_ENV_SECRET"
     local secret
@@ -97,12 +100,13 @@ project_env_secrets() {
 }
 
 # Print the pod spec of a project as JSON
-# Usage: project_pod_spec <name> workspace|helper
-# The helper variant has no BuildKit sidecar, no cache volume and no state volume. It registers the
+# Usage: project_pod_spec <name> workspace|helper [<definition>]
+# The definition defaults to the stored project definition. The helper variant has no BuildKit sidecar, no cache volume and no state volume. It registers the
 # dotfiles configuration, and then waits.
 project_pod_spec() {
   local name="$1"
   local variant="$2"
+  local definition="${3:-$(project_definition "$name")}"
   local home root
   home="$(user_home)"
   root="$(project_root "$name")"
@@ -136,9 +140,9 @@ project_pod_spec() {
     --arg env_mount_dir "$ENV_MOUNT_DIR" \
     --arg helper_ready "/tmp/dev-helper-ready" \
     --arg entrypoint "$IMAGE_DOTFILES_PATH/container/entrypoint" \
-    --argjson definition "$(project_definition "$name")" \
+    --argjson definition "$definition" \
     --argjson state_dirs "$(printf '%s\n' ${state_dirs[@]+"${state_dirs[@]}"} | lines_to_json)" \
-    --argjson secrets "$(project_env_secrets "$name" | lines_to_json)" \
+    --argjson secrets "$(project_env_secrets "$name" "$definition" | lines_to_json)" \
     '
     def expand_home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
     def expand_placeholders: split("${PROJECT_DIR}") | join($root) | split("${PROJECT_NAME}") | join($name);
@@ -204,10 +208,13 @@ project_pod_labels() {
 }
 
 # Print the Deployment of a project as JSON
+# Usage: project_deployment <name> <replicas> [<definition>]
+# The definition defaults to the stored project definition.
 project_deployment() {
   local name="$1"
   local replicas="$2"
-  project_pod_spec "$name" workspace | jq \
+  local definition="${3:-$(project_definition "$name")}"
+  project_pod_spec "$name" workspace "$definition" | jq \
     --arg name "$(project_resource "$name")" \
     --argjson replicas "$replicas" \
     --argjson labels "$(project_pod_labels "$name" workspace)" \
@@ -250,6 +257,21 @@ apply_project_deployment() {
   ensure_state_volume
   ensure_buildkitd_config
   project_deployment "$name" "$replicas" | kube apply --filename - >/dev/null
+}
+
+# Return 0 if a Deployment with a project definition replaces the running container of a project
+# The check compares the pod template of the Deployment with the result of a server-side dry run.
+deployment_change_restarts() {
+  local name="$1"
+  local definition="$2"
+  project_running "$name" || return 1
+  local replicas live planned
+  replicas="$(project_replicas "$name")"
+  [[ -n "$replicas" && "$replicas" != 0 ]] || return 1
+  live="$(kube get deployment "$(project_resource "$name")" --output json | jq --sort-keys '.spec.template')"
+  planned="$(project_deployment "$name" "$replicas" "$definition" \
+    | kube apply --dry-run=server --filename - --output json | jq --sort-keys '.spec.template')"
+  [[ "$live" != "$planned" ]]
 }
 
 # Regenerate the Deployment of a project if it exists, with its current number of replicas
