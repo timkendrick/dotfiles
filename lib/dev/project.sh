@@ -225,14 +225,19 @@ cmd_project_create() {
 
   local project_yaml="$DEFAULT_PROJECT_YAML" files=""
   if [[ -n "$opt_template" ]]; then
-    [[ -f "$opt_template" ]] || die "template not found: $opt_template"
+    local template_path="$opt_template" template_label="$opt_template"
+    if [[ "$opt_template" == "-" ]]; then
+      template_path="/dev/stdin"
+      template_label="template from stdin"
+    fi
+    [[ -r "$template_path" ]] || die "template not found: $opt_template"
     local template
-    template="$(cat "$opt_template")"
+    template="$(cat "$template_path")" || die "failed to read template: $opt_template"
     local unknown
     unknown="$(yq '. // {} | keys | .[] | select(. != "project" and . != "files")' <<<"$template")" \
-      || die "$opt_template is not valid YAML"
-    [[ -z "$unknown" ]] || die "$opt_template: unknown fields: $(echo "$unknown" | xargs)"
-    [[ "$(yq '.files | type' <<<"$template")" =~ ^\!\!(str|null)$ ]] || die "$opt_template: files: expected a string"
+      || die "$template_label is not valid YAML"
+    [[ -z "$unknown" ]] || die "$template_label: unknown fields: $(echo "$unknown" | xargs)"
+    [[ "$(yq '.files | type' <<<"$template")" =~ ^\!\!(str|null)$ ]] || die "$template_label: files: expected a string"
     if [[ "$(yq '.project | type' <<<"$template")" != '!!null' ]]; then
       project_yaml="$(yq '.project' <<<"$template")"
     fi

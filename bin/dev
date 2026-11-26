@@ -64,7 +64,7 @@ Namespace commands:
 Project commands:
   project create <name> --storage <size> [--template <file>] [--ssh-authorized-key <file>]
                              Create a project with a volume of <size> (e.g. 50Gi). The template is a
-                             YAML file with the keys "project" and "files".
+                             YAML file with the keys "project" and "files" ("-" reads it from stdin).
                              In env values of project.yaml, \${PROJECT_NAME} and \${PROJECT_DIR}
                              become the project name and the project root in the container.
                              Generate the SSH identity of the project and print its public key.
