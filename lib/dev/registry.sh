@@ -32,17 +32,14 @@ write_overlay() {
   } >"$dir/kustomization.yaml"
 }
 
-# Write a BuildKit configuration that pushes to the registry over plain HTTP
+# Print a BuildKit configuration that pushes to the registry over plain HTTP
 # Build steps resolve names with at least one dot as absolute names first (see the dev pod dnsConfig).
-write_buildkitd_config() {
-  local path="$1"
-  {
-    echo "[dns]"
-    echo "  options = [\"ndots:1\"]"
-    echo
-    echo "[registry.\"$(registry_push_host)\"]"
-    echo "  http = true"
-  } >"$path"
+buildkitd_config() {
+  echo "[dns]"
+  echo "  options = [\"ndots:1\"]"
+  echo
+  echo "[registry.\"$(registry_push_host)\"]"
+  echo "  http = true"
 }
 
 # Apply the manifests of the given components with the stored settings

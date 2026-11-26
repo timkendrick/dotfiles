@@ -1,6 +1,8 @@
-# Project dev container, with a BuildKit sidecar for image builds
+# Project dev container, with a container engine sidecar
 # bin/dev fills in the names, the labels, the image, the node, the project volume mounts and the env
-# vars. It also derives the helper pod of the project from this template.
+# vars. It keeps the sidecar, the volumes and the env vars of the engine in the namespace settings,
+# and removes those of the other engine. It also derives the helper pod of the project from this
+# template, without a sidecar.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,6 +45,8 @@ spec:
               value: tcp://127.0.0.1:1234
             - name: BUILDX_BUILDER
               value: dev
+            - name: DOCKER_HOST
+              value: unix:///run/dev-docker/docker.sock
             - name: DOTFILES_ENV_MOUNT_DIR
               value: /run/secrets/env
             - name: DOTFILES_PLUGIN_MOUNT_DIR
@@ -63,21 +67,56 @@ spec:
             - name: dev-plugins
               mountPath: /run/secrets/plugins
               readOnly: true
+            - name: docker-socket
+              mountPath: /run/dev-docker
+        # Engine "buildkit": builds images, and runs no containers
         - name: buildkitd
           image: moby/buildkit:v0.34.2
-          args:
-            - --addr
-            - tcp://127.0.0.1:1234
-            - --config
-            - /etc/buildkit/buildkitd.toml
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              printf '%s\n' "$BUILDKITD_CONFIG" >/etc/buildkit/buildkitd.toml
+              exec buildkitd --addr tcp://127.0.0.1:1234 --config /etc/buildkit/buildkitd.toml
+          env:
+            - name: BUILDKITD_CONFIG
           securityContext:
             privileged: true
           volumeMounts:
-            - name: buildkitd-config
-              mountPath: /etc/buildkit
-              readOnly: true
             - name: buildkit-state
               mountPath: /var/lib/buildkit
+        # Engine "docker": a Docker daemon that builds and runs images
+        # It mounts the project volume at the same path as the dev container, so that bind mounts of
+        # project files work.
+        - name: dockerd
+          image: docker:29.10.1-dind
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              # The image user owns the project root
+              group="$(stat -c %g "$DEV_PROJECT_ROOT")"
+              # Larger packets than the pod network carries are dropped
+              mtu="$(cat /sys/class/net/eth0/mtu)"
+              exec dockerd-entrypoint.sh dockerd \
+                --host=unix:///run/dev-docker/docker.sock \
+                --group="$group" \
+                --dns-opt=ndots:1 \
+                --insecure-registry="$DEV_REGISTRY_PUSH" \
+                --mtu="$mtu" \
+                --default-network-opt="bridge=com.docker.network.driver.mtu=$mtu"
+          env:
+            - name: DEV_PROJECT_ROOT
+            - name: DEV_REGISTRY_PUSH
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: docker-socket
+              mountPath: /run/dev-docker
+            - name: docker-state
+              mountPath: /var/lib/docker
       volumes:
         # Caches live on volumes that the cluster creates and deletes together with the pod
         - name: cache
@@ -98,9 +137,17 @@ spec:
                 resources:
                   requests:
                     storage: 100Gi
-        - name: buildkitd-config
-          configMap:
-            name: dev-buildkitd
+        - name: docker-socket
+          emptyDir: {}
+        - name: docker-state
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 100Gi
         - name: ssh-authorized-keys
           secret:
             secretName: ssh-authorized-keys

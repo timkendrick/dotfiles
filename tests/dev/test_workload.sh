@@ -2,13 +2,15 @@
 # Tests of the generated pod specs
 
 # Replace the cluster queries of project_pod_spec with fixed values
-# Usage: stub_pod_spec_inputs <project-definition-json>
+# Usage: stub_pod_spec_inputs <project-definition-json> [<engine>]
 # shellcheck disable=SC2034,SC2329
 stub_pod_spec_inputs() {
   stub_definition="$1"
+  stub_engine="${2:-buildkit}"
   work_dir=""
   setting() {
     case "$1" in
+      engine) echo "$stub_engine" ;;
       username) echo tk ;;
       node) echo node-1 ;;
       *) echo "" ;;
@@ -58,6 +60,69 @@ test_workload_explicit_definition() {
   assert_eq edited "$(jq --raw-output '.spec.template.spec.containers[0].env[] | select(.name == "A") | .value' <<<"$deployment")"
   assert_contains "$(jq --raw-output '.spec.template.spec.volumes[].secret.secretName // empty' <<<"$deployment")" edited-secret
   assert_not_contains "$deployment" stored
+}
+
+# Print the names of the containers, the volumes, the dev env vars and the dev volume mounts of a pod spec
+pod_spec_parts() {
+  jq --raw-output '
+    "containers: \(.spec.containers | map(.name) | join(" "))",
+    "volumes: \(.spec.volumes | map(.name) | join(" "))",
+    "env: \(.spec.containers[0].env | map(.name) | join(" "))",
+    "mounts: \(.spec.containers[0].volumeMounts | map(.name) | join(" "))"
+  '
+}
+
+test_workload_engine_buildkit() {
+  stub_pod_spec_inputs '{}' buildkit
+  local spec parts
+  spec="$(project_pod_spec grfn workspace)"
+  parts="$(pod_spec_parts <<<"$spec")"
+  assert_contains "$parts" "containers: dev buildkitd"$'\n'
+  assert_contains "$parts" "buildkit-state"
+  assert_contains "$parts" "DEV_BUILDKIT_ADDR BUILDX_BUILDER"
+  assert_not_contains "$parts" docker
+  assert_not_contains "$parts" DOCKER
+  local config
+  config="$(jq --raw-output '.spec.containers[] | select(.name == "buildkitd") | .env[] | select(.name == "BUILDKITD_CONFIG") | .value' <<<"$spec")"
+  assert_eq "$(buildkitd_config)" "$config"
+  assert_contains "$config" '[registry."push.example"]'
+}
+
+test_workload_engine_docker() {
+  stub_pod_spec_inputs '{}' docker
+  local spec parts
+  spec="$(project_pod_spec grfn workspace)"
+  parts="$(pod_spec_parts <<<"$spec")"
+  assert_contains "$parts" "containers: dev dockerd"$'\n'
+  assert_contains "$parts" "docker-socket"
+  assert_contains "$parts" "docker-state"
+  assert_contains "$parts" "DOCKER_HOST"
+  assert_not_contains "$parts" buildkit
+  assert_not_contains "$parts" BUILDX
+  local dockerd
+  dockerd="$(jq --compact-output '.spec.containers[] | select(.name == "dockerd")' <<<"$spec")"
+  assert_eq "/Users/tk/projects/grfn" "$(jq --raw-output '.env[] | select(.name == "DEV_PROJECT_ROOT") | .value' <<<"$dockerd")"
+  assert_eq push.example "$(jq --raw-output '.env[] | select(.name == "DEV_REGISTRY_PUSH") | .value' <<<"$dockerd")"
+  assert_eq "/Users/tk/projects/grfn" "$(jq --raw-output '.volumeMounts[] | select(.name == "project") | .mountPath' <<<"$dockerd")"
+}
+
+test_workload_helper_has_no_engine() {
+  local engine parts
+  for engine in buildkit docker; do
+    stub_pod_spec_inputs '{}' "$engine"
+    parts="$(project_pod_spec grfn helper | pod_spec_parts)"
+    assert_contains "$parts" "containers: dev"$'\n'
+    assert_not_contains "$parts" buildkit
+    assert_not_contains "$parts" BUILDX
+    assert_not_contains "$parts" docker
+    assert_not_contains "$parts" DOCKER
+    assert_not_contains "$parts" cache
+  done
+}
+
+test_workload_unknown_engine() {
+  stub_pod_spec_inputs '{}' podman
+  assert_status 1 project_pod_spec grfn workspace
 }
 
 # shellcheck disable=SC2329

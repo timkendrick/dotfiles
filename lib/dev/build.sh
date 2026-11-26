@@ -52,7 +52,7 @@ cmd_build() {
   ensure_work_dir
   mkdir -p "$work_dir/context"
   write_build_context "$work_dir/context"
-  write_buildkitd_config "$work_dir/buildkitd.toml"
+  buildkitd_config >"$work_dir/buildkitd.toml"
   write_minified_kubeconfig "$work_dir/kubeconfig"
 
   if ! KUBECONFIG="$work_dir/kubeconfig" docker buildx inspect "$builder" >/dev/null 2>&1; then

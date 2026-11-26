@@ -118,7 +118,8 @@ Project commands:
   project port-forward --project <name> [--address <addr>] <[local:]remote>...
                              Forward local ports to the project container until interrupted
   project logs --project <name> [--container <name>] [--follow]
-                             Print the logs of a container: dev (default), buildkitd or prepare-volumes
+                             Print the logs of a container: dev (default), buildkitd, dockerd or
+                             prepare-volumes
   project proxy --project <name>
                              Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
   project env <subcommand> --project <name>

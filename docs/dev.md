@@ -7,7 +7,7 @@ The `dev` command runs the dotfiles in Linux containers in a Kubernetes cluster.
 - the nvim plugins (at the `lazy-lock.json` versions), Mason packages and tree-sitter parsers, installed in the image
 - a persistent project volume, and persistent shared state such as shell history
 - an SSH server, for terminal and VS Code Remote-SSH sessions
-- a BuildKit sidecar, for image builds inside the dev container
+- a container engine sidecar, for `docker` commands inside the dev container (see [Container engines](#container-engines))
 
 `dev` uses the current `kubectl` configuration. Use `--kubeconfig` and `--context` to select another cluster.
 
@@ -205,7 +205,7 @@ dev project stop --project grfn
 dev project restart --project grfn
 dev project shell --project grfn
 dev project port-forward --project grfn 3000
-dev project logs --project grfn [--container buildkitd] [--follow]
+dev project logs --project grfn [--container buildkitd|dockerd] [--follow]
 dev project delete --project grfn [--keep-volume]
 ```
 
@@ -753,7 +753,7 @@ With `--allow unpushed`, the restore moves a git branch to its remote-tracking b
 
 ### Helper pods
 
-A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It has no BuildKit sidecar, no cache volume and no state volume, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
+A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It has no engine sidecar, no cache volume and no state volume, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
 
 `status`, `diff` and the checkout commands run in the project container if it runs, and in a helper pod otherwise.
 
@@ -824,6 +824,36 @@ Run the setup again to change the engine. Omitted options keep their stored valu
 
 A running project container keeps its engine until it restarts. The setup prints the `dev project restart` commands that apply a new engine.
 
+### Container engines
+
+The engine is the sidecar that serves `docker` commands in the project containers. Each namespace has one engine for all its projects. Choose the engine for each cluster:
+
+| | `buildkit` | `docker` |
+| :-- | :-- | :-- |
+| Sidecar | BuildKit daemon | Docker daemon with built-in BuildKit |
+| `docker buildx build --push` | Yes | Yes |
+| `docker build`, then `docker run` of the result | No: build results stay in the build cache unless pushed | Yes |
+| `docker run`, `docker ps`, `docker compose up` | No: Docker reports that it cannot connect to the daemon | Yes |
+| Multi-platform builds, all cache export backends, tarball output | Yes | Partly. Create a `docker-container` builder for full BuildKit features. |
+| Access to the node | Build steps run sandboxed | Code in the project container gets root access to the node |
+
+Use `docker` on a cluster that you trust, for example a local cluster. Use `buildkit` on a shared or remote cluster.
+
+Both sidecars run privileged. The difference is the API that the project container reaches. The BuildKit API runs build steps in a sandbox. The Docker API can start a privileged container that mounts the node file system, for example `docker run --privileged -v /:/host`.
+
+With the `docker` engine:
+
+- The project container reaches the daemon through the socket in `DOCKER_HOST`.
+- The daemon sees the project volume at the same path as the project container. Bind mounts of project files work, for example `docker run -v "$PWD:/src" ...`.
+- Containers share the network of the pod. A port that `docker run -p 8080:80` publishes is reachable on `localhost:8080` in the project container, and through `dev project port-forward`.
+- The daemon pushes to and pulls from the registry over plain HTTP.
+- Containers and build steps get the MTU of the pod network and the DNS options of the pod.
+- Images, containers and Docker volumes live in a 100Gi volume that the pod owns. A restart of the project container deletes them.
+
+With the `buildkit` engine, the BuildKit build cache lives in a 100Gi volume that the pod owns. A restart deletes it.
+
+Print the sidecar logs with `dev project logs --project <name> --container buildkitd` or `--container dockerd`.
+
 ## Namespace commands
 
 ```bash
@@ -849,6 +879,8 @@ For example, inside a project container:
 ```bash
 docker buildx build --tag "$DEV_REGISTRY_PUSH/app:1.0" --push .
 ```
+
+With the `docker` engine, `docker push "$DEV_REGISTRY_PUSH/app:1.0"` also works.
 
 Pods that use these images must run on the same node as the registry.
 

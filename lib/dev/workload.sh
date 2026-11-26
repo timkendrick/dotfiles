@@ -54,28 +54,6 @@ ensure_state_volume() {
   }' | kube apply --filename - >/dev/null
 }
 
-# Write a BuildKit configuration that pushes to the registry over plain HTTP
-# Build steps resolve names with at least one dot as absolute names first (see the dev pod dnsConfig).
-write_buildkitd_config() {
-  local path="$1"
-  {
-    echo "[dns]"
-    echo "  options = [\"ndots:1\"]"
-    echo
-    echo "[registry.\"$(registry_push_host)\"]"
-    echo "  http = true"
-  } >"$path"
-}
-
-ensure_buildkitd_config() {
-  ensure_work_dir
-  write_buildkitd_config "$work_dir/buildkitd.toml"
-  kube create configmap "$BUILDKITD_CONFIGMAP" --from-file "buildkitd.toml=$work_dir/buildkitd.toml" \
-    --dry-run=client --output json \
-    | jq '.metadata.labels = {"app.kubernetes.io/part-of": "dev"}' \
-    | kube apply --filename - >/dev/null
-}
-
 # ---------------------------------------------------------------------------
 # Pod specs
 # ---------------------------------------------------------------------------
@@ -101,8 +79,9 @@ project_env_secrets() {
 
 # Print the pod spec of a project as JSON
 # Usage: project_pod_spec <name> workspace|helper [<definition>]
-# The definition defaults to the stored project definition. The helper variant has no BuildKit sidecar, no cache volume and no state volume. It registers the
-# dotfiles configuration, and then waits.
+# The definition defaults to the stored project definition. The workspace variant has the sidecar of
+# the engine in the namespace settings. The helper variant has no engine sidecar, no cache volume and
+# no state volume. It registers the dotfiles configuration, and then waits.
 project_pod_spec() {
   local name="$1"
   local variant="$2"
@@ -111,20 +90,22 @@ project_pod_spec() {
   home="$(user_home)"
   root="$(project_root "$name")"
   local state_dirs=()
+  local engine=""
   if [[ "$variant" == workspace ]]; then
     local dir
     for dir in $(persisted_state_dirs); do
       state_dirs+=("$dir")
     done
-  fi
-  local buildkitd_hash=""
-  if [[ "$variant" == workspace ]]; then
-    ensure_work_dir
-    write_buildkitd_config "$work_dir/buildkitd.toml"
-    buildkitd_hash="$(sha256sum <"$work_dir/buildkitd.toml" | cut -c1-16)"
+    engine="$(setting engine)"
+    case "$engine" in
+      buildkit|docker) ;;
+      *) die "namespace $namespace has an unknown engine: '$engine'" ;;
+    esac
   fi
   yq --output-format=json '.spec.template.spec' "$K8S_BASE_PATH/project/deployment.yaml" | jq \
     --arg variant "$variant" \
+    --arg engine "$engine" \
+    --arg buildkitd_config "$(buildkitd_config)" \
     --arg name "$name" \
     --arg home "$home" \
     --arg root "$root" \
@@ -146,7 +127,26 @@ project_pod_spec() {
     '
     def expand_home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
     def expand_placeholders: split("${PROJECT_DIR}") | join($root) | split("${PROJECT_NAME}") | join($name);
+    def engine_parts: {
+      buildkit: {containers: ["buildkitd"], volumes: ["buildkit-state"], env: ["DEV_BUILDKIT_ADDR", "BUILDX_BUILDER"]},
+      docker: {containers: ["dockerd"], volumes: ["docker-socket", "docker-state"], env: ["DOCKER_HOST"]}
+    };
+    def without($names): map(select(.name as $name | $names | index($name) | not));
+    def set_env($name; $value): .env |= map(if .name == $name then .value = $value else . end);
     ($variant == "workspace") as $workspace
+    | (engine_parts | to_entries | map(select(.key != $engine) | .value)) as $unused_engines
+    | .containers |= without($unused_engines | map(.containers[]))
+    | .volumes |= without($unused_engines | map(.volumes[]))
+    | .containers[0].env |= without($unused_engines | map(.env[]))
+    | .containers[0].volumeMounts |= without($unused_engines | map(.volumes[]))
+    | .containers |= map(
+        if .name == "buildkitd" then set_env("BUILDKITD_CONFIG"; $buildkitd_config)
+        elif .name == "dockerd" then
+          set_env("DEV_PROJECT_ROOT"; $root)
+          | set_env("DEV_REGISTRY_PUSH"; $push_host)
+          | .volumeMounts += [{name: "project", mountPath: $root}]
+        else . end
+      )
     | ($secrets | to_entries | map({index: .key, secret: .value})) as $env_secrets
     | .nodeSelector = {($node_label): $node}
     | .initContainers[0].image = $image
@@ -183,20 +183,15 @@ project_pod_spec() {
           + ($state_dirs | map({name: "state", mountPath: ($home + "/.local/state/" + .), subPath: .}))
         | .volumes += [{name: "state", persistentVolumeClaim: {claimName: $state_claim}}]
       else
-        .containers |= map(select(.name == "dev"))
-        | .volumes |= map(select(.name as $volume | ["cache", "buildkit-state", "buildkitd-config"] | index($volume) | not))
-        | .containers[0].env |= map(select(.name as $env | ["DEV_BUILDKIT_ADDR", "BUILDX_BUILDER"] | index($env) | not))
+        .volumes |= without(["cache"])
         | .containers[0].command = ["bash", "-c", ($entrypoint + " --setup-only && touch " + $helper_ready + " && exec sleep infinity")]
         | .containers[0].readinessProbe = {exec: {command: ["test", "-f", $helper_ready]}, periodSeconds: 2}
         | del(.containers[0].ports)
         | .restartPolicy = "Never"
         | .terminationGracePeriodSeconds = 0
       end
-    ' | if [[ "$variant" == workspace ]]; then
-      jq --arg hash "$buildkitd_hash" '. as $spec | {spec: $spec, buildkitdHash: $hash}'
-    else
-      jq '{spec: .}'
-    fi
+    | {spec: .}
+    '
 }
 
 # Print the labels of the pods of a project as JSON
@@ -227,7 +222,7 @@ project_deployment() {
         strategy: {type: "Recreate"},
         selector: {matchLabels: $labels},
         template: {
-          metadata: {labels: $labels, annotations: {"dev.buildkitd-config": .buildkitdHash}},
+          metadata: {labels: $labels},
           spec: .spec
         }
       }
@@ -255,7 +250,6 @@ apply_project_deployment() {
   require_image
   require_project_ssh_identity "$name"
   ensure_state_volume
-  ensure_buildkitd_config
   project_deployment "$name" "$replicas" | kube apply --filename - >/dev/null
 }
 
