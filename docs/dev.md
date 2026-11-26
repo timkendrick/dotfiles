@@ -705,14 +705,14 @@ The backup file is a gzip tarball with a `manifest.json` that names the format v
 ## Namespace commands
 
 ```bash
-dev status          # settings, projects, state volume and registry tags
-dev reset           # delete all projects, the state volume, and the env and plugin secrets
-dev destroy         # also delete the registry and the settings
+dev namespace status    # settings, projects, state volume and registry tags
+dev namespace reset     # delete all projects, the state volume, and the env and plugin secrets
+dev namespace destroy   # also delete the registry and the settings
 ```
 
-Both commands remove the SSH host entries of the projects. `dev reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry and the settings. Both commands delete the SSH keys of the projects together with the projects.
+Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry and the settings. Both commands delete the SSH keys of the projects together with the projects.
 
-`dev reset` and `dev destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
+`dev namespace reset` and `dev namespace destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 
 ## Images
 

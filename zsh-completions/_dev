@@ -43,7 +43,7 @@ _dev_command_options() {
     "image build") print -- --node --registry-port --retain-builder --prune ;;
     "image prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
-    reset|destroy) print -- --yes ;;
+    "namespace reset"|"namespace destroy") print -- --yes ;;
     "env list"|"env edit") print -- --secret --project ;;
     "env get"|"env set"|"env unset") print -- --secret --project --key ;;
     "env import") print -- --secret --project --replace ;;
@@ -102,9 +102,7 @@ _dev() {
       commands=(
         'image:build and prune the image'
         'registry:show the registry logs'
-        'status:show the settings, projects, state volume and registry tags'
-        'reset:delete all projects, the state volume, and the env and plugin secrets'
-        'destroy:delete everything'
+        'namespace:show, reset or destroy the namespace'
         'env:manage the env var secrets'
         'plugins:manage the install plugins'
         'backup:back up the state volume and the namespace secrets'
@@ -117,6 +115,7 @@ _dev() {
     1)
       case "$positionals[1]" in
         image) commands=(build prune) ;;
+        namespace) commands=(status reset destroy) ;;
         registry) commands=(logs) ;;
         env) commands=(list get set unset import edit mount unmount) ;;
         plugins) commands=(sync list reset) ;;
@@ -143,7 +142,6 @@ _dev() {
 
   local key="${(j: :)positionals[1,3]}"
   case "$positionals[1]" in
-    status|reset|destroy) key="$positionals[1]" ;;
     project) [[ "$positionals[2]" == (checkout|backup|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
     *) key="${(j: :)positionals[1,2]}" ;;
   esac

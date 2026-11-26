@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Namespace status, reset and destroy
 
-cmd_status() {
+cmd_namespace_status() {
   echo "Namespace:      $namespace"
   echo "Node:           $(setting node)"
   echo "Registry:       push to $(registry_push_host), pull from $(registry_pull_host)"
@@ -59,13 +59,13 @@ remove_infrastructure() {
   kube delete configmap --selector "$PART_OF_LABEL" >&2
 }
 
-cmd_reset() {
+cmd_namespace_reset() {
   confirm_deletion "This will permanently delete all projects, the state volume and the env and plugin secrets of namespace $namespace"
   remove_user_data
   log "The registry and the settings remain"
 }
 
-cmd_destroy() {
+cmd_namespace_destroy() {
   confirm_deletion "This will permanently delete all projects, the state volume, the secrets, the registry and the settings of namespace $namespace"
   remove_user_data
   remove_infrastructure
