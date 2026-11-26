@@ -102,8 +102,8 @@ Project commands:
       remove <project> <fingerprint>
                                Remove the key with <fingerprint> (as "list" prints it)
       list <project>           Print the fingerprint, the type and the comment of each key
-  project hook <hook> <project> [<workspace>...]
-                             Run a hook (sync) in all workspaces, or in the listed workspaces
+  project hook <hook> <project> [<worktree>...]
+                             Run a hook (sync) in all worktrees, or in the listed worktrees
   project checkout add <project> <path> --vcs <vcs> --url <url> [--options <json>] [--overwrite]
       --options <json>         Options object of the VCS adapter, stored as checkouts[].options.
                                The jj adapter accepts {"track": [<bookmark pattern>...]}.
@@ -112,11 +112,11 @@ Project commands:
                              options from the repository config.
   project checkout remove <project> <path> [--keep-files]
   project checkout sync <project> --path <path> [--force] [--allow <kind>[,<kind>...]] [--dry-run]
-                             Clone the checkout if it is missing, fetch, and put the workspace at
+                             Clone the checkout if it is missing, fetch, and put the worktree at
                              <path> on the target branch of the remote: the "branch" option of the
                              checkout, or the default branch of the remote. Run the sync hooks of
-                             the changed workspaces.
-      --force                  Move the workspace even if the move is not a fast-forward
+                             the changed worktrees.
+      --force                  Move the worktree even if the move is not a fast-forward
       --allow <kind>           Override refusals of the named kinds (dirty, conflicts, unpushed)
       --dry-run                Print the target and the findings, and change nothing
   project checkout list <project>

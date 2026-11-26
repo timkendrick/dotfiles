@@ -82,7 +82,7 @@ _dev() {
     --vcs) _dev_executables vcs-adapters 'VCS adapter'; return ;;
     --config-strategy|--files-strategy) _dev_executables merge-strategies strategy; return ;;
     --container) _values container dev buildkitd prepare-volumes; return ;;
-    --allow) _values -s , kind unpushed dirty conflicts divergent external-workspace target-loss checkout-removal rename; return ;;
+    --allow) _values -s , kind unpushed dirty conflicts divergent external-worktree target-loss checkout-removal rename; return ;;
     --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url) return ;;
   esac
 

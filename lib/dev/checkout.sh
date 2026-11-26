@@ -44,35 +44,35 @@ call_with_lines() {
   "$function" ${fixed[@]+"${fixed[@]}"} ${lines[@]+"${lines[@]}"}
 }
 
-# Print the workspace records "<checkout> US <workspace> US inside|outside RS" of a project
-endpoint_workspaces() {
+# Print the worktree records "<checkout> US <worktree> US inside|outside RS" of a project
+endpoint_worktrees() {
   local endpoint="$1"
   local definition="$2"
-  call_with_lines endpoint_exec "$endpoint" workspaces "$(endpoint_root "$endpoint")" -- checkout_vcs_args "$definition"
+  call_with_lines endpoint_exec "$endpoint" worktrees "$(endpoint_root "$endpoint")" -- checkout_vcs_args "$definition"
 }
 
-# Run the sync hooks of the changed workspaces of a project
-# Usage: run_sync_hooks <endpoint> <project> <definition> <trigger> <workspaces-file>
-# The workspaces file holds "<checkout> US <workspace> RS" records. The project hook runs if the
+# Run the sync hooks of the changed worktrees of a project
+# Usage: run_sync_hooks <endpoint> <project> <definition> <trigger> <worktrees-file>
+# The worktrees file holds "<checkout> US <worktree> RS" records. The project hook runs if the
 # file is not empty.
 run_sync_hooks() {
   local endpoint="$1"
   local name="$2"
   local definition="$3"
   local trigger="$4"
-  local workspaces_file="$5"
-  [[ -s "$workspaces_file" ]] || return 0
-  local args=() workspaces=() checkout workspace hook
-  while IFS="$US" read -r -d "$RS" checkout workspace; do
-    [[ -n "$workspace" ]] || continue
-    workspaces+=("$workspace")
+  local worktrees_file="$5"
+  [[ -s "$worktrees_file" ]] || return 0
+  local args=() worktrees=() checkout worktree hook
+  while IFS="$US" read -r -d "$RS" checkout worktree; do
+    [[ -n "$worktree" ]] || continue
+    worktrees+=("$worktree")
     hook="$(checkout_hook "$definition" "$checkout")"
-    [[ -z "$hook" ]] || args+=("$workspace" "$hook")
-  done <"$workspaces_file"
+    [[ -z "$hook" ]] || args+=("$worktree" "$hook")
+  done <"$worktrees_file"
   if ! endpoint_exec "$endpoint" run-hooks "$(endpoint_root "$endpoint")" "$trigger" "$(project_hook "$definition")" \
     ${args[@]+"${args[@]}"}; then
     log "Error: a sync hook failed on $(endpoint_label "$endpoint"). Run it again with:"
-    log "  dev project hook sync $name ${workspaces[*]}"
+    log "  dev project hook sync $name ${worktrees[*]}"
     return 1
   fi
 }
@@ -323,17 +323,17 @@ cmd_project_hook() {
   open_project_endpoint "$name" endpoint
   ensure_work_dir
   : >"$work_dir/changed"
-  local checkout workspace location found=" "
-  while IFS="$US" read -r -d "$RS" checkout workspace location; do
+  local checkout worktree location found=" "
+  while IFS="$US" read -r -d "$RS" checkout worktree location; do
     [[ "$location" == inside ]] || continue
-    if [[ $# -gt 0 && " $* " != *" $workspace "* ]]; then
+    if [[ $# -gt 0 && " $* " != *" $worktree "* ]]; then
       continue
     fi
-    found+="$workspace "
-    printf '%s%s%s%s' "$checkout" "$US" "$workspace" "$RS" >>"$work_dir/changed"
-  done < <(endpoint_workspaces "$endpoint" "$definition")
-  for workspace in "$@"; do
-    [[ "$found" == *" $workspace "* ]] || die "$workspace is not a workspace of $name"
+    found+="$worktree "
+    printf '%s%s%s%s' "$checkout" "$US" "$worktree" "$RS" >>"$work_dir/changed"
+  done < <(endpoint_worktrees "$endpoint" "$definition")
+  for worktree in "$@"; do
+    [[ "$found" == *" $worktree "* ]] || die "$worktree is not a worktree of $name"
   done
   if [[ ! -s "$work_dir/changed" ]]; then
     printf '%s' "$RS" >"$work_dir/changed"

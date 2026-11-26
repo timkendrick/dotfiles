@@ -210,7 +210,7 @@ dev project delete grfn [--keep-volume]
 
 ### Checkouts
 
-A checkout is a VCS repository inside the project root. A checkout has one or more workspaces: jj workspaces or git worktrees. Workspaces can lie outside the checkout path, e.g. in a sibling directory, but they must lie inside the project root to sync.
+A checkout is a VCS repository inside the project root. A checkout has one or more worktrees: git worktrees or jj workspaces. Worktrees can lie outside the checkout path, e.g. in a sibling directory, but they must lie inside the project root to sync.
 
 ```bash
 dev project checkout add grfn grfn --vcs jj --url git@gitlab.com:example/grfn.git [--options '{"track":["main"]}']
@@ -239,29 +239,29 @@ dev project checkout add dotfiles . --vcs jj --url https://github.com/timkendric
 
 - A checkout at `.` must be the only checkout of the project.
 - `add` works in a non-empty project root. It clones into a temporary directory in the root, and then moves the entries of the clone into the root. If the root already has a file or directory with the name of an entry, `add` refuses and changes nothing. `--overwrite` does not apply.
-- Every file rule applies inside the root checkout, because there is no part of the project outside it. A workspace nested in the root checkout is a boundary of its own (see "File rules").
-- Extra workspaces must lie inside the root, so they nest inside the root checkout.
-- `remove` without `--keep-files` deletes, in each workspace of the checkout, the tracked files and the `.git` and `.jj` data, and then the directories that became empty. Untracked and ignored files stay. For jj, "tracked" means jj's view after a snapshot: jj tracks every file that the repository does not ignore, so `remove` also deletes new files that the repository does not ignore.
+- Every file rule applies inside the root checkout, because there is no part of the project outside it. A worktree nested in the root checkout is a boundary of its own (see "File rules").
+- Extra worktrees must lie inside the root, so they nest inside the root checkout.
+- `remove` without `--keep-files` deletes, in each worktree of the checkout, the tracked files and the `.git` and `.jj` data, and then the directories that became empty. Untracked and ignored files stay. For jj, "tracked" means jj's view after a snapshot: jj tracks every file that the repository does not ignore, so `remove` also deletes new files that the repository does not ignore.
 
 #### Checkout sync
 
-`dev project checkout sync <project> --path <path>` puts the workspace at the checkout path on the target branch of the remote:
+`dev project checkout sync <project> --path <path>` puts the worktree at the checkout path on the target branch of the remote:
 
 1. Clone the checkout if it is missing or empty.
 2. Fetch from the configured remote, and apply the adapter options.
-3. Check the move of the workspace, and refuse on findings (see below).
-4. Move the workspace. git checks out the target branch at the commit of its remote-tracking branch. jj starts a new empty working-copy commit on the remote bookmark.
-5. Run the sync hooks of the changed workspaces, with `DEV_HOOK_TRIGGER=sync`.
+3. Check the move of the worktree, and refuse on findings (see below).
+4. Move the worktree. git checks out the target branch at the commit of its remote-tracking branch. jj starts a new empty working-copy commit on the remote bookmark.
+5. Run the sync hooks of the changed worktrees, with `DEV_HOOK_TRIGGER=sync`.
 
-The target branch is the `branch` option of the checkout, or the default branch of the remote. Other workspaces of the checkout stay unchanged.
+The target branch is the `branch` option of the checkout, or the default branch of the remote. Other worktrees of the checkout stay unchanged.
 
 The sync refuses in these cases:
 
 | Kind | Meaning | Override |
 | --- | --- | --- |
-| `non-fast-forward` | The workspace is on another branch, or the target is not a descendant of its commit, e.g. after a force-push | `--force` |
-| `dirty` | The workspace has uncommitted changes, or jj has a non-empty working-copy commit | `--allow dirty` |
-| `conflicts` | The workspace has conflicts | `--allow conflicts` |
+| `non-fast-forward` | The worktree is on another branch, or the target is not a descendant of its commit, e.g. after a force-push | `--force` |
+| `dirty` | The worktree has uncommitted changes, or jj has a non-empty working-copy commit | `--allow dirty` |
+| `conflicts` | The worktree has conflicts | `--allow conflicts` |
 | `unpushed` | git: the move makes commits unreachable that no remote ref reaches | `--allow unpushed` |
 
 A jj move does not lose commits: a non-empty working-copy commit stays as a separate head. `--dry-run` prints the target and the findings, and changes nothing.
@@ -277,13 +277,13 @@ Each checkout uses the VCS adapter that its `vcs` field names. An adapter is an 
 | `detect <path>` | Exit 0 if the directory is a repository of this VCS |
 | `remotes <path>` | Print the remote URLs |
 | `check <path> <url>` | Print the findings that block or affect a sync |
-| `workspaces <path>` | Print the workspace paths |
-| `manifest <path> <url>` | Record the workspace state for a restore |
+| `worktrees <path>` | Print the worktree paths |
+| `manifest <path> <url>` | Record the worktree state for a restore |
 | `files <path>` | List the tracked files, and the untracked files that the VCS ignores |
 | `clone <url> <path> <options>` | Clone the repository, and apply the options |
-| `remote-manifest <path> <url> <options>` | Fetch, and print a manifest that puts the workspace at the checkout path on the target branch of the remote |
+| `remote-manifest <path> <url> <options>` | Fetch, and print a manifest that puts the worktree at the checkout path on the target branch of the remote |
 | `check-restore <path> <url> <manifest-file>` | Fetch, and print the findings of a restore of the manifest |
-| `restore <path> <url> <manifest-file> <options>` | Fetch, apply the options, recreate missing workspaces, and move each workspace to its recorded commit. Print the changed workspaces |
+| `restore <path> <url> <manifest-file> <options>` | Fetch, apply the options, recreate missing worktrees, and move each worktree to its recorded commit. Print the changed worktrees |
 | `options <path> <url>` | Print the options that the repository config implies |
 | `validate-options <options>` | Print the errors of an options object |
 
@@ -307,14 +307,14 @@ The manifests record:
 - git: each worktree with its branch (or detached commit), and each local branch with its commit and upstream.
 - jj: each workspace with the parents of its working-copy commit, and the bookmarks that track the remote.
 
-`check-restore` prints findings in the format of `check`, but only for the workspaces and branches that the restore moves:
+`check-restore` prints findings in the format of `check`, but only for the worktrees and branches that the restore moves:
 
 | Kind | Severity | Meaning |
 | --- | --- | --- |
-| `dirty` | `refuse` | A workspace that moves has uncommitted changes |
-| `conflicts` | `refuse` | A workspace that moves has conflicts |
+| `dirty` | `refuse` | A worktree that moves has uncommitted changes |
+| `conflicts` | `refuse` | A worktree that moves has conflicts |
 | `unpushed` | `refuse` | git: the move of a branch or a detached HEAD makes commits unreachable that no remote ref or other branch reaches |
-| `non-fast-forward` | `warn` | A workspace moves to another branch, or to a commit that does not descend from its current commit |
+| `non-fast-forward` | `warn` | A worktree moves to another branch, or to a commit that does not descend from its current commit |
 
 A restore of a jj workspace starts a new empty working-copy commit on the recorded parents. A restore preserves commits, bookmarks, branches and jj change IDs. It loses the jj operation log and the evolution log.
 
@@ -338,9 +338,9 @@ Helper pods run git with `StrictHostKeyChecking=accept-new`, because nobody can 
 
 ### Sync hooks
 
-A sync hook brings a workspace in line with its files after they change from outside the container, e.g. `pnpm install` after new commits arrive.
+A sync hook brings a worktree in line with its files after they change from outside the container, e.g. `pnpm install` after new commits arrive.
 
-- A checkout sync hook (`checkouts[].hooks.sync`) runs in each changed workspace of the checkout.
+- A checkout sync hook (`checkouts[].hooks.sync`) runs in each changed worktree of the checkout.
 - The project sync hook (`hooks.sync`) runs once in the project root, after the checkout sync hooks.
 
 The hooks run with bash, with the env vars of the project container, including the mounted Secrets. The env var `DEV_HOOK_TRIGGER` names the operation that runs the hook: `add`, `sync`, `handoff`, `merge`, `restore` or `manual`.
@@ -348,11 +348,11 @@ The hooks run with bash, with the env vars of the project container, including t
 Run the hooks by hand:
 
 ```bash
-dev project hook sync grfn               # all workspaces, then the project hook
-dev project hook sync grfn grfn-feat     # only the listed workspaces (paths relative to the project root)
+dev project hook sync grfn               # all worktrees, then the project hook
+dev project hook sync grfn grfn-feat     # only the listed worktrees (paths relative to the project root)
 ```
 
-`checkout add` runs the checkout sync hook in the new workspace. It does not run the project sync hook.
+`checkout add` runs the checkout sync hook in the new worktree. It does not run the project sync hook.
 
 ## Ports
 
@@ -559,7 +559,7 @@ The candidate files of a project are the files in the project root, except:
 - files that a checkout tracks. The remote syncs them.
 - `.git` and `.jj` directories.
 
-A rule matches inside a workspace only if the literal prefix of its pattern names the workspace path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix. A checkout at `.` is the exception: every rule applies inside it.
+A rule matches inside a worktree only if the literal prefix of its pattern names the worktree path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix. A checkout at `.` is the exception: every rule applies inside it.
 
 | Path | Tracked | Matched by | Result |
 | --- | --- | --- | --- |
@@ -584,7 +584,7 @@ dev project merge grfn --left colima-k8s --right fortress-dev [--config-strategy
 dev project handoff grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
 ```
 
-`status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the workspaces outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
+`status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the worktrees outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
 
 If the project container runs, `status` also lists the files in the home directory that a stop or restart loses:
 
@@ -606,7 +606,7 @@ untracked files that match no rule (not synced)
 A handoff from colima-k8s/tkendrick is possible
 ```
 
-`merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed workspaces. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
+`merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
 
 The two keys of the project config are resolved first:
 
@@ -618,12 +618,12 @@ With "last matching rule wins", the order of concatenated rules matters. `concat
 
 `handoff` makes the target replica a copy of the source replica:
 
-1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, the restore must not lose work there: the workspaces that move must be clean, and the moves must not make unpushed commits unreachable. The source config must have all of the target checkouts.
+1. Check both replicas before any change. The source checkouts must be clean and pushed. If the project exists on the target, the restore must not lose work there: the worktrees that move must be clean, and the moves must not make unpushed commits unreachable. The source config must have all of the target checkouts.
 2. Overwrite the target config, the target project Secret and the target SSH keys with the source versions. The same SSH identity then works on every cluster.
 3. Create the target volume if it is missing, with the size of the source volume.
-4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing workspaces, and move each workspace to its recorded commit.
+4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing worktrees, and move each worktree to its recorded commit.
 5. Sync the untracked files. Every matched rule uses `left`, except `exclude` rules.
-6. Run the sync hooks of the changed workspaces on the target.
+6. Run the sync hooks of the changed worktrees on the target.
 
 The target container stays stopped. `--dry-run` prints the checks and the file plan, and changes nothing. The file plan of a dry run uses the current checkouts of the target, so the real plan can differ.
 
@@ -643,12 +643,12 @@ Project handoff does not sync the shared state. Use `dev state handoff` for that
 
 | Kind | Meaning |
 | --- | --- |
-| `external-workspace` | A workspace lies outside the project root |
-| `target-loss` | The restore of a target checkout loses work: a workspace that moves is dirty or conflicted, or the move makes unpushed commits unreachable. Moves that are not fast-forwards are reported, and do not refuse |
+| `external-worktree` | A worktree lies outside the project root |
+| `target-loss` | The restore of a target checkout loses work: a worktree that moves is dirty or conflicted, or the move makes unpushed commits unreachable. Moves that are not fast-forwards are reported, and do not refuse |
 | `checkout-removal` | The handoff removes a checkout from the target config. Its files become untracked files |
 | `rename` | A project backup is restored under another project name. The new project shares the SSH identity and the project Secret of the original project |
 
-With `--allow unpushed`, the restore moves a git branch to its remote-tracking branch, and leaves a workspace without a pushed commit unchanged.
+With `--allow unpushed`, the restore moves a git branch to its remote-tracking branch, and leaves a worktree without a pushed commit unchanged.
 
 ### Helper pods
 
@@ -686,7 +686,7 @@ A project backup holds a snapshot of one stopped project replica:
 - the project config and the project Secret
 - the SSH identity and the authorized keys of the project
 - the size of the project volume
-- the workspace state of each checkout
+- the worktree state of each checkout
 - the untracked files that the file rules match, except `exclude` rules
 
 ```bash

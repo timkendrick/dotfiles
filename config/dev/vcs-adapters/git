@@ -15,7 +15,7 @@ Subcommands:
   remotes <path>                   Print the remote URLs, one per line
   check <path> <url>               Fetch from the remote with <url>, and print the findings that
                                    block or affect a sync as "<kind> TAB <severity> TAB <detail>"
-  workspaces <path>                Print the worktree paths, NUL-separated
+  worktrees <path>                 Print the worktree paths, NUL-separated
   manifest <path> <url>            Print the worktrees and the local branches, for restore
   files <path>                     Print the files of a worktree as NUL-terminated entries:
                                    "T<path>" for tracked files, "I<path>" for ignored files
@@ -189,7 +189,7 @@ cmd_check() {
   fi
 }
 
-cmd_workspaces() {
+cmd_worktrees() {
   local worktree
   while IFS= read -r worktree; do
     [[ -d "$worktree" ]] && printf '%s\0' "$(cd "$worktree" && pwd -P)"
@@ -441,7 +441,7 @@ subcommand="$1"
 shift
 case "$subcommand" in
   -h|--help) usage; exit 0 ;;
-  detect|remotes|workspaces|files|validate-options) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
+  detect|remotes|worktrees|files|validate-options) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
   check|manifest|options) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
   clone|remote-manifest|check-restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
   restore) [[ $# -eq 4 ]] || { usage >&2; exit 1; } ;;

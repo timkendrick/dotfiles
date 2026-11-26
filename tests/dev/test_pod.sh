@@ -47,7 +47,7 @@ f|repo-wt/.env
 f|repo/.env" "$(endpoint_exec "$endpoint" scan-project "$PWD/root" repo git | scan_summary)"
 }
 
-test_pod_workspaces_outside_root() {
+test_pod_worktrees_outside_root() {
   setup_vcs
   mkdir root
   git clone --quiet "$remote_url" root/repo 2>/dev/null
@@ -56,7 +56,7 @@ test_pod_workspaces_outside_root() {
   local endpoint
   endpoint="$(local_endpoint "$PWD/root")"
   local output
-  output="$(endpoint_exec "$endpoint" workspaces "$PWD/root" repo git missing git | show_records)"
+  output="$(endpoint_exec "$endpoint" worktrees "$PWD/root" repo git missing git | show_records)"
   assert_contains "$output" "repo|repo|inside"
   assert_contains "$output" "repo|$(cd outside && pwd -P)|outside"
   assert_not_contains "$output" missing

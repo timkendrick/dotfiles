@@ -21,7 +21,7 @@ engine_init() {
   ensure_work_dir
   engine_dir="$work_dir/engine-$RANDOM$RANDOM"
   mkdir -p "$engine_dir"/{left,right,inputs,out,stage-left,stage-right}
-  : >"$engine_dir/workspaces"
+  : >"$engine_dir/worktrees"
   : >"$engine_dir/changed-left"
   : >"$engine_dir/changed-right"
   engine_refused=false
@@ -42,21 +42,21 @@ human_size() {
   }'
 }
 
-# Join two scans: write the workspace records ("<checkout> US <workspace> RS") to the workspaces
+# Join two scans: write the worktree records ("<checkout> US <worktree> RS") to the worktrees
 # file, and print one record for each path whose content differs:
 # "<path> US <left type> US <left mode> US <left size> US <left hash> US <right type> US ... RS"
 # A missing side has "-" in all four fields.
 engine_join_scans() {
   local left_scan="$1"
   local right_scan="$2"
-  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v left="$left_scan" -v workspaces="$engine_dir/workspaces" '
+  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v left="$left_scan" -v worktrees="$engine_dir/worktrees" '
     {
       side = (FILENAME == left) ? "l" : "r"
       if ($1 == "W") {
         key = $2 FS $3
-        if (!(key in seen_workspace)) {
-          seen_workspace[key] = 1
-          printf "%s%s", key, RS >workspaces
+        if (!(key in seen_worktree)) {
+          seen_worktree[key] = 1
+          printf "%s%s", key, RS >worktrees
         }
         next
       }
@@ -126,8 +126,8 @@ pattern_literal_prefix() {
 }
 
 # Print "<path> US <strategy> US <executable> US <boundary> RS" for each differing path, with the
-# files rules of a project. The boundary is the workspace that holds the path, or empty.
-# A rule matches inside a workspace only if its literal prefix names the workspace path.
+# files rules of a project. The boundary is the worktree that holds the path, or empty.
+# A rule matches inside a worktree only if its literal prefix names the worktree path.
 engine_resolve_project_rules() {
   local differences="$1"
   local files_text="$2"
@@ -143,18 +143,18 @@ engine_resolve_project_rules() {
     fi
   done <<<"$files_text"
 
-  # Group the paths by boundary: the deepest workspace that holds the path
-  local boundaries=() workspace
-  while IFS="$US" read -r -d "$RS" _ workspace; do
-    boundaries+=("$workspace")
-  done <"$engine_dir/workspaces"
+  # Group the paths by boundary: the deepest worktree that holds the path
+  local boundaries=() worktree
+  while IFS="$US" read -r -d "$RS" _ worktree; do
+    boundaries+=("$worktree")
+  done <"$engine_dir/worktrees"
   local path boundary candidate groups="$engine_dir/groups"
   rm -rf "$groups"
   mkdir -p "$groups"
   while IFS= read -r -d "$RS" path; do
     boundary=""
     for candidate in ${boundaries[@]+"${boundaries[@]}"}; do
-      # The workspace "." (a checkout at the project root) contains every path
+      # The worktree "." (a checkout at the project root) contains every path
       if [[ ("$candidate" == . || "$path" == "$candidate"/*) && ${#candidate} -gt ${#boundary} ]]; then
         boundary="$candidate"
       fi
@@ -372,23 +372,23 @@ engine_plan() {
   [[ ! -s "$engine_dir/refusals" ]] || engine_refused=true
 }
 
-# Record the workspace of a changed path, for the sync hooks
+# Record the worktree of a changed path, for the sync hooks
 engine_record_change() {
   local side="$1"
   local op="$2"
   local path="$3"
   local boundary="$4"
   [[ "$op" != none ]] || return 0
-  local checkout workspace
-  while IFS="$US" read -r -d "$RS" checkout workspace; do
-    if [[ "$workspace" == "$boundary" ]]; then
-      if ! tr "$RS" '\n' <"$engine_dir/changed-$side" | grep -qxF "$checkout$US$workspace"; then
-        printf '%s%s%s%s' "$checkout" "$US" "$workspace" "$RS" >>"$engine_dir/changed-$side"
+  local checkout worktree
+  while IFS="$US" read -r -d "$RS" checkout worktree; do
+    if [[ "$worktree" == "$boundary" ]]; then
+      if ! tr "$RS" '\n' <"$engine_dir/changed-$side" | grep -qxF "$checkout$US$worktree"; then
+        printf '%s%s%s%s' "$checkout" "$US" "$worktree" "$RS" >>"$engine_dir/changed-$side"
       fi
       return 0
     fi
-  done <"$engine_dir/workspaces"
-  # A change outside the workspaces still runs the project hook
+  done <"$engine_dir/worktrees"
+  # A change outside the worktrees still runs the project hook
   if [[ ! -s "$engine_dir/changed-$side" ]]; then
     printf '%s' "$RS" >"$engine_dir/changed-$side"
   fi

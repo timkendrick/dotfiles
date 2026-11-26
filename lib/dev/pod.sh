@@ -27,11 +27,11 @@ Commands:
                                 Clone a checkout. A checkout at "." can go into a non-empty root.
                                 <options> is the JSON options object of the adapter.
   remove-root-checkout <root> <vcs>
-                                Delete the tracked files and the VCS data of each workspace of the
+                                Delete the tracked files and the VCS data of each worktree of the
                                 checkout at ".", and the directories that become empty
-  workspaces <root> [<checkout> <vcs>]...
-                                Print "<checkout> US <workspace> US inside|outside RS" for each
-                                workspace of each existing checkout. Workspaces inside <root> are
+  worktrees <root> [<checkout> <vcs>]...
+                                Print "<checkout> US <worktree> US inside|outside RS" for each
+                                worktree of each existing checkout. Worktrees inside <root> are
                                 relative to <root>, others are absolute.
   checks <root> [<checkout> <vcs> <url>]...
                                 Print "<checkout> US <kind> US <severity> US <detail> RS" for each
@@ -51,13 +51,13 @@ Commands:
   restore <root> [<checkout> <vcs> <url> <options>]...
                                 Read "<checkout> US <manifest> RS" records on stdin. Clone missing
                                 checkouts, and restore each checkout from its manifest. Print the
-                                changed workspaces as "<workspace> RS".
-  run-hooks <root> <trigger> <project-hook> [<workspace> <command>]...
-                                Run each command in its workspace, then the project hook in <root>
+                                changed worktrees as "<worktree> RS".
+  run-hooks <root> <trigger> <project-hook> [<worktree> <command>]...
+                                Run each command in its worktree, then the project hook in <root>
   scan-state <root> <dir>...    Print the files below the given directories
   scan-project <root> [<checkout> <vcs>]...
                                 Print the files of the project root that no checkout tracks, and
-                                the workspaces
+                                the worktrees
   read <root>                   Read paths as RS-terminated records on stdin, and write a tar
                                 archive of these files to stdout
   write <root>                  Extract a tar archive from stdin
@@ -70,7 +70,7 @@ Commands:
 File records of scan-state and scan-project are
 "F US <type> US <mode> US <size> US <hash> US <path> RS", where <type> is "f" or "l", and <hash> is
 the SHA-256 of the file content or of the symlink target. scan-project also prints
-"W US <checkout> US <workspace> RS" records.
+"W US <checkout> US <worktree> RS" records.
 EOF
 }
 
@@ -168,29 +168,29 @@ cmd_clone() {
   rmdir "$temporary"
 }
 
-# Delete the tracked files and the VCS data of each workspace of the checkout at ".", and the
-# directories that become empty. Workspaces nested in other workspaces go first.
+# Delete the tracked files and the VCS data of each worktree of the checkout at ".", and the
+# directories that become empty. Worktrees nested in other worktrees go first.
 cmd_remove_root_checkout() {
   local root="$1"
   local vcs="$2"
-  local real_root workspaces=() workspace
+  local real_root worktrees=() worktree
   real_root="$(real_dir "$root")"
-  while IFS= read -r workspace; do
-    workspaces+=("$workspace")
-  done < <(adapter "$vcs" workspaces "$root" | tr '\0' '\n' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-)
+  while IFS= read -r worktree; do
+    worktrees+=("$worktree")
+  done < <(adapter "$vcs" worktrees "$root" | tr '\0' '\n' | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-)
   local entry file directories
-  for workspace in ${workspaces[@]+"${workspaces[@]}"}; do
-    [[ "$workspace" == "$real_root" || "$workspace" == "$real_root"/* ]] || continue
+  for worktree in ${worktrees[@]+"${worktrees[@]}"}; do
+    [[ "$worktree" == "$real_root" || "$worktree" == "$real_root"/* ]] || continue
     directories="$(mktemp)"
     while IFS= read -r -d '' entry; do
       [[ "$entry" == T* ]] || continue
-      file="$workspace/${entry#T}"
+      file="$worktree/${entry#T}"
       [[ -f "$file" || -L "$file" ]] || continue
       rm -f "$file"
       dirname "$file" >>"$directories"
-    done < <(adapter "$vcs" files "$workspace")
-    rm -rf "$workspace/.git" "$workspace/.jj"
-    [[ "$workspace" == "$real_root" ]] || echo "$workspace" >>"$directories"
+    done < <(adapter "$vcs" files "$worktree")
+    rm -rf "$worktree/.git" "$worktree/.jj"
+    [[ "$worktree" == "$real_root" ]] || echo "$worktree" >>"$directories"
     local directory
     while IFS= read -r directory; do
       while [[ "$directory" == "$real_root"/* ]] && rmdir "$directory" 2>/dev/null; do
@@ -217,25 +217,25 @@ for_checkouts() {
   done
 }
 
-print_workspaces() {
+print_worktrees() {
   local root="$1"
   local checkout="$2"
   local vcs="$3"
-  local real_root workspace
+  local real_root worktree
   real_root="$(real_dir "$root")"
-  while IFS= read -r -d '' workspace; do
-    if [[ "$workspace" == "$real_root" ]]; then
+  while IFS= read -r -d '' worktree; do
+    if [[ "$worktree" == "$real_root" ]]; then
       printf '%s%s%s%s%s%s' "$checkout" "$US" . "$US" inside "$RS"
-    elif [[ "$workspace" == "$real_root"/* ]]; then
-      printf '%s%s%s%s%s%s' "$checkout" "$US" "${workspace#"$real_root"/}" "$US" inside "$RS"
+    elif [[ "$worktree" == "$real_root"/* ]]; then
+      printf '%s%s%s%s%s%s' "$checkout" "$US" "${worktree#"$real_root"/}" "$US" inside "$RS"
     else
-      printf '%s%s%s%s%s%s' "$checkout" "$US" "$workspace" "$US" outside "$RS"
+      printf '%s%s%s%s%s%s' "$checkout" "$US" "$worktree" "$US" outside "$RS"
     fi
-  done < <(adapter "$vcs" workspaces "$root/$checkout")
+  done < <(adapter "$vcs" worktrees "$root/$checkout")
 }
 
-cmd_workspaces() {
-  for_checkouts 2 print_workspaces "$@"
+cmd_worktrees() {
+  for_checkouts 2 print_worktrees "$@"
 }
 
 # Print the tab-separated findings of an adapter as "<checkout> US <kind> US <severity> US <detail> RS"
@@ -344,12 +344,12 @@ cmd_restore() {
     [[ -f "$manifests/$path/manifest" ]] || continue
     cmd_ensure_checkout "$root" "$path" "$vcs" "$url" "$options"
     log "Restoring $path"
-    local workspace
-    while IFS= read -r -d '' workspace; do
-      if [[ "$workspace" == "$real_root" ]]; then
+    local worktree
+    while IFS= read -r -d '' worktree; do
+      if [[ "$worktree" == "$real_root" ]]; then
         printf '.%s' "$RS"
-      elif [[ "$workspace" == "$real_root"/* ]]; then
-        printf '%s%s' "${workspace#"$real_root"/}" "$RS"
+      elif [[ "$worktree" == "$real_root"/* ]]; then
+        printf '%s%s' "${worktree#"$real_root"/}" "$RS"
       fi
     done < <(adapter "$vcs" restore "$root/$path" "$url" "$manifests/$path/manifest" "$options")
   done
@@ -465,18 +465,18 @@ cmd_scan_project() {
   [[ $(($# % 2)) -eq 0 ]] || die "invalid checkout arguments"
   [[ -d "$root" ]] || return 0
   (cd "$root" && check_separators .)
-  local tracked workspaces
+  local tracked worktrees
   tracked="$(mktemp)"
-  workspaces="$(mktemp)"
-  cmd_workspaces "$root" "$@" >"$workspaces"
-  local record checkout workspace location vcs
+  worktrees="$(mktemp)"
+  cmd_worktrees "$root" "$@" >"$worktrees"
+  local record checkout worktree location vcs
   while IFS= read -r -d "$RS" record; do
     checkout="${record%%"$US"*}"
-    workspace="${record#*"$US"}"
-    location="${workspace#*"$US"}"
-    workspace="${workspace%"$US"*}"
+    worktree="${record#*"$US"}"
+    location="${worktree#*"$US"}"
+    worktree="${worktree%"$US"*}"
     [[ "$location" == inside ]] || continue
-    printf 'W%s%s%s%s%s' "$US" "$checkout" "$US" "$workspace" "$RS"
+    printf 'W%s%s%s%s%s' "$US" "$checkout" "$US" "$worktree" "$RS"
     vcs=""
     local index=1
     while [[ $index -le $# ]]; do
@@ -489,14 +489,14 @@ cmd_scan_project() {
     local entry
     while IFS= read -r -d '' entry; do
       if [[ "$entry" == T* ]]; then
-        if [[ "$workspace" == . ]]; then
+        if [[ "$worktree" == . ]]; then
           printf "%s$RS" "${entry#T}"
         else
-          printf "%s/%s$RS" "$workspace" "${entry#T}"
+          printf "%s/%s$RS" "$worktree" "${entry#T}"
         fi
       fi
-    done < <(adapter "$vcs" files "$root/$workspace") >>"$tracked"
-  done <"$workspaces"
+    done < <(adapter "$vcs" files "$root/$worktree") >>"$tracked"
+  done <"$worktrees"
   (
     cd "$root"
     find . \( -name .git -o -name .jj \) -prune -o \( -type f -o -type l \) -print0
@@ -504,7 +504,7 @@ cmd_scan_project() {
     BEGIN { while ((getline line < tracked) > 0) known[line] = 1 }
     { path = substr($0, 3); if (!(path in known)) printf "./%s%s", path, RS }
   ' | tr "$RS" '\0' | print_file_records "$root"
-  rm -f "$tracked" "$workspaces"
+  rm -f "$tracked" "$worktrees"
 }
 
 cmd_read() {
@@ -548,7 +548,7 @@ case "$command" in
   remove) cmd_remove "$@" ;;
   clone) cmd_clone "$@" ;;
   remove-root-checkout) cmd_remove_root_checkout "$@" ;;
-  workspaces) cmd_workspaces "$@" ;;
+  worktrees) cmd_worktrees "$@" ;;
   checks) cmd_checks "$@" ;;
   manifests) cmd_manifests "$@" ;;
   ensure-checkout) cmd_ensure_checkout "$@" ;;

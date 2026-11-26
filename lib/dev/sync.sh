@@ -99,18 +99,18 @@ report_restore_checks() {
   report_findings "$checks" "$label" "$mode"
 }
 
-# Report the workspaces outside the project root
-report_external_workspaces() {
+# Report the worktrees outside the project root
+report_external_worktrees() {
   local endpoint="$1"
   local definition="$2"
   local label="$3"
   local mode="$4"
-  local checkout workspace location
-  while IFS="$US" read -r -d "$RS" checkout workspace location; do
+  local checkout worktree location
+  while IFS="$US" read -r -d "$RS" checkout worktree location; do
     [[ "$location" == outside ]] || continue
-    printf '  %-12s %s is outside the project root\n' "$checkout" "$workspace"
-    [[ "$mode" == report ]] || add_refusal external-workspace "$label: $checkout: workspace $workspace is outside the project root"
-  done < <(endpoint_workspaces "$endpoint" "$definition")
+    printf '  %-12s %s is outside the project root\n' "$checkout" "$worktree"
+    [[ "$mode" == report ]] || add_refusal external-worktree "$label: $checkout: worktree $worktree is outside the project root"
+  done < <(endpoint_worktrees "$endpoint" "$definition")
 }
 
 # ---------------------------------------------------------------------------
@@ -174,7 +174,7 @@ cmd_project_status() {
   open_project_endpoint "$name" endpoint
   echo "checkouts"
   report_checks "$endpoint" "$definition" "$label" source
-  report_external_workspaces "$endpoint" "$definition" "$label" source
+  report_external_worktrees "$endpoint" "$definition" "$label" source
 
   engine_init
   call_with_lines endpoint_exec "$endpoint" scan-project "$(endpoint_root "$endpoint")" -- checkout_vcs_args "$definition" \
@@ -334,7 +334,7 @@ write_project_secret() {
 }
 
 # Restore the checkouts of a project on an endpoint from manifest records, and record the changed
-# workspaces as "<checkout> US <workspace> RS" records
+# worktrees as "<checkout> US <worktree> RS" records
 # Usage: restore_checkouts <endpoint> <definition> <manifests-file> <changed-file>
 restore_checkouts() {
   local endpoint="$1"
@@ -345,18 +345,18 @@ restore_checkouts() {
   call_with_lines endpoint_exec --stdin "$endpoint" restore "$(endpoint_root "$endpoint")" -- checkout_restore_args "$definition" \
     <"$manifests" >"$restored" || die "cannot restore the checkouts on $(endpoint_label "$endpoint")"
   : >"$changed"
-  endpoint_workspaces "$endpoint" "$definition" >"$work_dir/restored-workspaces"
-  local restored_workspace checkout workspace location
-  while IFS= read -r -d "$RS" restored_workspace; do
-    while IFS="$US" read -r -d "$RS" checkout workspace location; do
-      if [[ "$workspace" == "$restored_workspace" ]] && ! tr "$RS" '\n' <"$changed" | grep -qxF "$checkout$US$workspace"; then
-        printf '%s%s%s%s' "$checkout" "$US" "$workspace" "$RS" >>"$changed"
+  endpoint_worktrees "$endpoint" "$definition" >"$work_dir/restored-worktrees"
+  local restored_worktree checkout worktree location
+  while IFS= read -r -d "$RS" restored_worktree; do
+    while IFS="$US" read -r -d "$RS" checkout worktree location; do
+      if [[ "$worktree" == "$restored_worktree" ]] && ! tr "$RS" '\n' <"$changed" | grep -qxF "$checkout$US$worktree"; then
+        printf '%s%s%s%s' "$checkout" "$US" "$worktree" "$RS" >>"$changed"
       fi
-    done <"$work_dir/restored-workspaces"
+    done <"$work_dir/restored-worktrees"
   done <"$restored"
 }
 
-# Append the records of one changed-workspaces file to another, without duplicates
+# Append the records of one changed-worktrees file to another, without duplicates
 merge_changed_files() {
   local target="$1"
   local source="$2"
@@ -397,13 +397,13 @@ read_project_source() {
   open_stopped_project_endpoint "$name" source_endpoint
   echo "source checkouts"
   report_checks "$source_endpoint" "$source_definition" source source
-  report_external_workspaces "$source_endpoint" "$source_definition" source source
+  report_external_worktrees "$source_endpoint" "$source_definition" source source
 }
 
 record_source_manifests() {
-  log "Recording the workspace state of the source"
+  log "Recording the worktree state of the source"
   call_with_lines endpoint_exec "$source_endpoint" manifests "$(endpoint_root "$source_endpoint")" \
-    -- checkout_url_args "$source_definition" >"$work_dir/manifests" || die "cannot record the workspace state of the source"
+    -- checkout_url_args "$source_definition" >"$work_dir/manifests" || die "cannot record the worktree state of the source"
 }
 
 # Endpoint of the target replica, set by check_project_target if the target has a volume
@@ -425,7 +425,7 @@ check_project_target() {
   open_stopped_project_endpoint "$name" target_endpoint
   echo "target checkouts"
   report_restore_checks "$target_endpoint" "$source_definition" "$work_dir/manifests" target target
-  report_external_workspaces "$target_endpoint" "$target_definition" target target
+  report_external_worktrees "$target_endpoint" "$target_definition" target target
 }
 
 # Make the project replica on the current side a copy of the source snapshot
