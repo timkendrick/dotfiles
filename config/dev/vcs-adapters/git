@@ -113,7 +113,7 @@ target_branch() {
 }
 
 fetch_remote() {
-  git -C "$1" fetch --prune "$2" >&2 || die "cannot fetch from $3"
+  git -C "$1" fetch --progress --prune "$2" >&2 || die "cannot fetch from $3"
 }
 
 # Exit with an error if a manifest is not a valid manifest of this adapter
