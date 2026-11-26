@@ -94,7 +94,7 @@ backup_secret_names() {
   done
 }
 
-cmd_backup_create() {
+cmd_namespace_backup_create() {
   local path="${1:-$(default_backup_path "$namespace")}"
   check_backup_path "$path"
   resource_exists persistentvolumeclaim "$STATE_PVC" || die "namespace $namespace has no state volume"
@@ -141,7 +141,7 @@ cmd_backup_create() {
   write_backup_archive "$archive_dir" "$path" manifest.json state.tar secrets
 }
 
-cmd_backup_restore() {
+cmd_namespace_backup_restore() {
   local path="$1"
   ensure_work_dir
   local archive_dir="$work_dir/archive"

@@ -675,11 +675,11 @@ A namespace backup holds the data that all projects share:
 - the Secrets that `dev env mount` added, and the list of mounted Secrets
 
 ```bash
-dev backup create                          # write ./dev-backup-<namespace>-<context>-<time>.tar.gz
-dev backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
+dev namespace backup create                # write ./dev-backup-<namespace>-<context>-<time>.tar.gz
+dev namespace backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
 ```
 
-`dev backup restore` replaces the state volume and these Secrets. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
+`dev namespace backup restore` replaces the state volume and these Secrets. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
 
 A project backup holds a snapshot of one stopped project replica:
 

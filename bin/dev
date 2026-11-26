@@ -61,10 +61,12 @@ Namespace commands:
       sync <file>...           Replace all plugin files in the $PLUGINS_SECRET secret with <file>...
       list                     List the plugin files
       reset                    Remove all plugin files
-  backup create [<file>]     Write the state volume and the namespace secrets to <file>
+  namespace backup create [<file>]
+                             Write the state volume and the namespace secrets to <file>
                              (default: ./dev-backup-<namespace>-<context>-<UTC time>.tar.gz)
       --overwrite              Replace <file> if it exists
-  backup restore <file>      Replace the state volume and the namespace secrets with the contents of <file>
+  namespace backup restore <file>
+                             Replace the state volume and the namespace secrets with the contents of <file>
       --force                  Stop the running project containers, and start them again afterwards
       --yes                    Do not wait $CONFIRMATION_TIMEOUT seconds for Ctrl+C before deleting data
 
@@ -277,8 +279,8 @@ command_options() {
     "env get"|"env set"|"env unset") echo "--secret --project --key" ;;
     "env import") echo "--secret --project --replace" ;;
     "env mount"|"env unmount") echo "--existing-secret" ;;
-    "backup create") echo "--overwrite" ;;
-    "backup restore") echo "--force --yes --node" ;;
+    "namespace backup create") echo "--overwrite" ;;
+    "namespace backup restore") echo "--force --yes --node" ;;
     "project create") echo "--storage --template --ssh-authorized-key" ;;
     "project edit") echo "--files" ;;
     "project delete") echo "--keep-volume --yes" ;;
@@ -305,7 +307,13 @@ command_options() {
 # Print the number of leading positionals that name the command
 command_word_count() {
   case "${positionals[0]}" in
-    image|registry|namespace|env|plugins|backup|state) echo 2 ;;
+    image|registry|env|plugins|state) echo 2 ;;
+    namespace)
+      case "${positionals[1]:-}" in
+        backup) echo 3 ;;
+        *) echo 2 ;;
+      esac
+      ;;
     project)
       case "${positionals[1]:-}" in
         backup|checkout|ssh-identity|ssh-authorized-key) echo 3 ;;
@@ -448,8 +456,8 @@ case "$command_key" in
   "namespace destroy") expect_args 0 0; cmd_namespace_destroy ;;
   "env "*) cmd_env "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
   "plugins "*) cmd_plugins "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
-  "backup create") expect_args 0 1; cmd_backup_create ${args[@]+"${args[@]}"} ;;
-  "backup restore") expect_args 1 1; cmd_backup_restore "${args[0]}" ;;
+  "namespace backup create") expect_args 0 1; cmd_namespace_backup_create ${args[@]+"${args[@]}"} ;;
+  "namespace backup restore") expect_args 1 1; cmd_namespace_backup_restore "${args[0]}" ;;
   "project create") expect_project_args 0 0; cmd_project_create "$opt_project" ;;
   "project list") expect_args 0 0; cmd_project_list ;;
   "project show") expect_project_args 0 0; cmd_project_show "$opt_project" ;;

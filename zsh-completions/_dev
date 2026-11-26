@@ -48,8 +48,8 @@ _dev_command_options() {
     "env get"|"env set"|"env unset") print -- --secret --project --key ;;
     "env import") print -- --secret --project --replace ;;
     "env mount"|"env unmount") print -- --existing-secret ;;
-    "backup create") print -- --overwrite ;;
-    "backup restore") print -- --force --yes --node ;;
+    "namespace backup create") print -- --overwrite ;;
+    "namespace backup restore") print -- --force --yes --node ;;
     "project create") print -- --storage --template --ssh-authorized-key ;;
     "project edit") print -- --files ;;
     "project delete") print -- --keep-volume --yes ;;
@@ -102,10 +102,9 @@ _dev() {
       commands=(
         'image:build and prune the image'
         'registry:show the registry logs'
-        'namespace:show, reset or destroy the namespace'
+        'namespace:show, reset, destroy or back up the namespace'
         'env:manage the env var secrets'
         'plugins:manage the install plugins'
-        'backup:back up the state volume and the namespace secrets'
         'project:manage projects'
         'state:sync the shared state'
       )
@@ -115,11 +114,10 @@ _dev() {
     1)
       case "$positionals[1]" in
         image) commands=(build prune) ;;
-        namespace) commands=(status reset destroy) ;;
+        namespace) commands=(status reset destroy backup) ;;
         registry) commands=(logs) ;;
         env) commands=(list get set unset import edit mount unmount) ;;
         plugins) commands=(sync list reset) ;;
-        backup) commands=(create restore) ;;
         project) commands=(create list show edit delete start stop restart shell port-forward logs proxy hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
         state) commands=(diff merge handoff) ;;
       esac
@@ -131,11 +129,11 @@ _dev() {
     2)
       case "$positionals[1] $positionals[2]" in
         "project checkout") _values subcommand add adopt remove list; return ;;
-        "project backup") _values subcommand create restore; return ;;
+        "project backup"|"namespace backup") _values subcommand create restore; return ;;
         "project ssh-identity") _values subcommand rotate set show; return ;;
         "project ssh-authorized-key") _values subcommand add remove list; return ;;
         "project hook") _values hook sync; return ;;
-        "plugins sync"|"env import"|"backup restore") _files; return ;;
+        "plugins sync"|"env import") _files; return ;;
       esac
       ;;
   esac
@@ -143,13 +141,14 @@ _dev() {
   local key="${(j: :)positionals[1,3]}"
   case "$positionals[1]" in
     project) [[ "$positionals[2]" == (checkout|backup|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
+    namespace) [[ "$positionals[2]" == backup ]] || key="${(j: :)positionals[1,2]}" ;;
     *) key="${(j: :)positionals[1,2]}" ;;
   esac
   local -a options
   options=(${=$(_dev_command_options "$key")} --kubeconfig --context --namespace --help)
   if [[ "$PREFIX" == -* ]]; then
     _describe 'option' options
-  elif [[ "$key" == "project backup restore" || "$key" == "project backup create" || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
+  elif [[ "$key" == (project|namespace)" backup "(create|restore) || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
     _files
   fi
 }
