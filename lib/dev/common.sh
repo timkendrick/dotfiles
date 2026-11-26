@@ -23,6 +23,67 @@ print_text() {
   printf '%s\n' "$1"
 }
 
+# Print the header of a report section
+section_header() {
+  printf '%s:\n' "$1"
+}
+
+# Print the lines of the items of a report section, indented, or a placeholder if there are none
+# Usage: section_items <items> [<placeholder>]
+section_items() {
+  local items="$1"
+  local placeholder="${2:-None}"
+  if [[ -z "$items" ]]; then
+    printf '  %s\n' "$placeholder"
+    return
+  fi
+  local line
+  while IFS= read -r line; do
+    printf '  %s\n' "$line"
+  done <<<"$items"
+}
+
+# Print a report section
+# Usage: print_section <title> <items> [<placeholder>]
+print_section() {
+  section_header "$1"
+  section_items "$2" "${3:-None}"
+}
+
+# Copy stdin to stdout with each line indented below the items of a report section, and dimmed if
+# stderr is a terminal and NO_COLOR is not set
+# A carriage return also starts a line, so that progress meters keep updating in place.
+indent_tool_output() {
+  local start="    " end=""
+  if [[ -z "${NO_COLOR:-}" && -t 2 ]]; then
+    start=$'    \e[2m'
+    end=$'\e[22m'
+  fi
+  START="$start" END="$end" perl -e '
+    $| = 1;
+    my ($line_start, $open) = (1, 0);
+    while (sysread(STDIN, my $chunk, 4096)) {
+      for my $char (split //, $chunk) {
+        if ($char eq "\n" || $char eq "\r") {
+          print $ENV{END} if $open;
+          ($line_start, $open) = (1, 0);
+        } elsif ($line_start) {
+          print $ENV{START};
+          ($line_start, $open) = (0, 1);
+        }
+        print $char;
+      }
+    }
+    print $ENV{END} if $open;
+  '
+}
+
+# Run a command with its stderr passed through indent_tool_output
+# Usage: with_indented_stderr <command> [<argument>...]
+with_indented_stderr() {
+  { "$@" 2>&1 1>&3 3>&- | indent_tool_output >&2; } 3>&1
+}
+
 # Print the non-empty lines of stdin as a JSON array of strings
 lines_to_json() {
   jq --raw-input --slurp 'split("\n") | map(select(. != ""))'

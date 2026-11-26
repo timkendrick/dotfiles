@@ -516,7 +516,7 @@ For each candidate file, dev compares the two replicas:
 
 - Identical content on both sides: no action.
 - The file exists on one side only, or the content differs: dev applies the matching rule.
-- A differing file that matches no rule: dev skips it and prints it under "unmatched".
+- A differing file that matches no rule: dev skips it and lists it under "Untracked files (no project sync rules)", or "Unmatched files (no state rules)" for the state.
 
 An `exclude` rule skips its files without a warning. dev recognizes `exclude` by name, and does not read these files.
 
@@ -530,7 +530,7 @@ dev reads the files that a strategy needs into a private temporary directory on 
 
 In a handoff, every matched rule uses the `left` strategy, except `exclude` rules. The source is the left side. So the target ends as a copy of the source for the matched files, and the plan lists every deletion on the target.
 
-The plan lists each differing file with its strategy and action, the unmatched files grouped by directory, the refusals, and the total size of the files to write. A merge refuses if a strategy reports a conflict, or if two state rules of equal rank match one file. A diff then exits with a non-zero status.
+The plan has the sections `Files` (each differing file with its strategy and action), the files that match no rule grouped by directory, `Refused` (only if there are refusals), and `Total` (the number and size of the files to write). A merge refuses if a strategy reports a conflict, or if two state rules of equal rank match one file. A diff then exits with a non-zero status.
 
 ### State commands
 
@@ -632,26 +632,55 @@ dev project merge --project grfn --left colima-k8s --right fortress-dev [--confi
 dev project handoff --project grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
 ```
 
-`status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the worktrees outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
+`status` checks whether a handoff from one replica would succeed. It prints these sections:
 
-If the project container runs, `status` also lists the files in the home directory that a stop or restart loses:
+- `State`: `Running` or `Stopped`.
+- `Ephemeral files`: the files in the home directory that a stop or restart loses. These are files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories. The list holds only files that changed after the container setup. Use it to find tools to persist.
+- `Checkouts`: the adapter findings and the worktrees outside the project root.
+- `Untracked files (no project sync rules)`: the untracked files that match no rule.
+- `Handoff`: `Ready from <side>`, or `Blocked from <side>` with each reason. A running container blocks a handoff.
 
-- files outside the volumes
-- files in `~/.local/state` outside the persisted subdirectories
+`status` exits with a non-zero status if a handoff would refuse.
 
-It lists only files that changed after the container setup. Use the list to find tools to persist. These files do not affect the exit status.
+The sync commands print the output of the VCS tools, such as fetch progress, inside the section that runs them. This output is indented by 4 spaces, and dimmed if the terminal supports it and `NO_COLOR` is not set.
 
 Example output of `status` for a running project container:
 
 ```
-container: running (a handoff requires a stopped container)
-files that a stop or restart loses (relative to /Users/tkendrick)
+State:
+  Running
+Ephemeral files (relative to /Users/tkendrick):
   .local/state/nvim/                           12 files
   .config/gh/hosts.yml
-checkouts
-untracked files that match no rule (not synced)
+Checkouts:
+    Fetching from Git remotes: origin
+    Nothing changed.
+  No issues
+Untracked files (no project sync rules):
   tmp/out.csv                                  untracked
-A handoff from colima-k8s/tkendrick is possible
+Handoff:
+  Blocked from colima-k8s/tkendrick
+    running              the container is running: run "dev project stop --project grfn"
+[dev] Error: the handoff from colima-k8s/tkendrick refuses
+```
+
+Example output of `diff`:
+
+```
+Config:
+  Resolved
+Checkouts (left, colima-k8s):
+    Fetching from Git remotes: origin
+  No issues
+Checkouts (right, fortress-dev):
+    Fetching from Git remotes: origin
+  No issues
+Files:
+  .pi/agent/sessions/a.jsonl                   left-else-right      write to right
+Untracked files (no project sync rules):
+  None
+Total:
+  1 file to sync, 4.0 KB
 ```
 
 `merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.

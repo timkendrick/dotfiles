@@ -243,7 +243,7 @@ cmd_checkout_remove() {
 print_manifest_body() {
   local record
   IFS= read -r -d "$RS" record <"$1" || true
-  printf '%s\n' "${record#*"$US"}" | tail -n +2 | tr '\t' ' ' | sed 's/^/  /'
+  printf '%s\n' "${record#*"$US"}" | tail -n +2 | tr '\t' ' '
 }
 
 cmd_checkout_sync() {
@@ -289,12 +289,12 @@ cmd_checkout_sync() {
     || die "$path has no remote with the URL $url. Point a remote at the URL (\"git remote set-url\" or" \
       "\"jj git remote set-url\"), or remove the checkout and add it again"
 
-  endpoint_exec "$endpoint" remote-manifest "$root" "$path" "$vcs" "$url" "$options" >"$work_dir/manifests" \
+  section_header Target
+  with_indented_stderr endpoint_exec "$endpoint" remote-manifest "$root" "$path" "$vcs" "$url" "$options" >"$work_dir/manifests" \
     || die "cannot read the target of $path from the remote"
-  echo "target"
-  print_manifest_body "$work_dir/manifests"
-  echo "checks"
-  report_restore_checks "$endpoint" "$checkout_definition" "$work_dir/manifests" "$label" sync
+  section_items "$(print_manifest_body "$work_dir/manifests")"
+  section_header Checks
+  section_items "$(report_restore_checks "$endpoint" "$checkout_definition" "$work_dir/manifests" "$label" sync)" "No issues"
   check_refusals "sync of $path"
   [[ "$opt_dry_run" == false ]] || return 0
 

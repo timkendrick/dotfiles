@@ -43,7 +43,9 @@ zsh/history zsh-history merged write write" "$(engine_actions)"
   assert_contains "$plan" "zsh/other"
   assert_not_contains "$plan" "dev/key"
   assert_not_contains "$plan" "zsh/same"
-  assert_contains "$plan" "2 files to sync"
+  assert_contains "$plan" "Files:"
+  assert_contains "$plan" "Unmatched files (no state rules):"
+  assert_contains "$plan" $'Total:\n  2 files to sync'
   [[ "$engine_refused" == false ]] || fail "the merge refused"
   engine_apply "$left" "$right" 2>/dev/null
   assert_eq $': 1:0;a\n: 2:0;b' "$(cat left/zsh/history)"

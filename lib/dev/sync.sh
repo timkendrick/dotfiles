@@ -25,15 +25,29 @@ add_refusal() {
   printf '%s%s%s%s%s%s' "$kind" "$US" "$detail" "$US" "$override" "$RS" >>"$refusals_file"
 }
 
-# Print the refusals and exit with an error if there are any
+# Print the refusals in a "Refused" section and exit with an error if there are any
 # Usage: check_refusals <operation>
 check_refusals() {
   local operation="$1"
   [[ -s "$refusals_file" ]] || return 0
-  echo "refused"
-  local kind detail override kinds="" flags="" fixed=false
-  while IFS="$US" read -r -d "$RS" kind detail override; do
-    printf '  %-20s %s\n' "$kind" "$detail"
+  print_section Refused "$(refusal_rows)"
+  die_refused "$operation"
+}
+
+# Print the refusals as rows of "<kind> <detail>"
+refusal_rows() {
+  local kind detail
+  while IFS="$US" read -r -d "$RS" kind detail _; do
+    printf '%-20s %s\n' "$kind" "$detail"
+  done <"$refusals_file"
+}
+
+# Exit with an error for the refusals, with the options that override them
+# Usage: die_refused <operation>
+die_refused() {
+  local operation="$1"
+  local kind override kinds="" flags="" fixed=false
+  while IFS="$US" read -r -d "$RS" kind _ override; do
     case "$override" in
       allowable) list_contains "$kinds" "$kind" || kinds="${kinds:+$kinds,}$kind" ;;
       not-allowable) fixed=true ;;
@@ -60,7 +74,7 @@ report_findings() {
   local mode="$3"
   local checkout kind severity detail
   while IFS="$US" read -r -d "$RS" checkout kind severity detail; do
-    printf '  %-12s %-16s %-8s %s\n' "$checkout" "$kind" "$severity" "$detail"
+    printf '%-12s %-16s %-8s %s\n' "$checkout" "$kind" "$severity" "$detail"
     if [[ "$mode" == sync && "$kind" == non-fast-forward && "$opt_force" == false ]]; then
       add_refusal non-fast-forward "$label: $checkout: $detail" --force
     fi
@@ -72,6 +86,16 @@ report_findings() {
   done < <(printf '%s' "$findings")
 }
 
+# Print a section with the findings of the adapter checks and the external worktrees of a project
+# replica. The output of the VCS tools appears below the header.
+# Usage: report_checks_section <title> <endpoint> <definition> <label> <refusal-mode>
+report_checks_section() {
+  local title="$1"
+  shift
+  section_header "$title"
+  section_items "$(report_checks "$@"; report_external_worktrees "$@")" "No issues"
+}
+
 # Run the adapter checks of a project replica, and print the findings
 # Usage: report_checks <endpoint> <definition> <label> <refusal-mode>
 report_checks() {
@@ -80,7 +104,7 @@ report_checks() {
   local label="$3"
   local mode="$4"
   local checks
-  checks="$(call_with_lines endpoint_exec "$endpoint" checks "$(endpoint_root "$endpoint")" -- checkout_url_args "$definition")" \
+  checks="$(with_indented_stderr call_with_lines endpoint_exec "$endpoint" checks "$(endpoint_root "$endpoint")" -- checkout_url_args "$definition")" \
     || die "cannot check the checkouts of $label"
   report_findings "$checks" "$label" "$mode"
 }
@@ -94,7 +118,7 @@ report_restore_checks() {
   local label="$4"
   local mode="$5"
   local checks
-  checks="$(call_with_lines endpoint_exec --stdin "$endpoint" check-restore "$(endpoint_root "$endpoint")" \
+  checks="$(with_indented_stderr call_with_lines endpoint_exec --stdin "$endpoint" check-restore "$(endpoint_root "$endpoint")" \
     -- checkout_url_args "$definition" <"$manifests")" || die "cannot check the checkouts of $label"
   report_findings "$checks" "$label" "$mode"
 }
@@ -111,7 +135,7 @@ report_external_worktrees() {
   local checkout worktree location
   while IFS="$US" read -r -d "$RS" checkout worktree location; do
     [[ "$location" == outside ]] || continue
-    printf '  %-12s %s is outside the project root\n' "$checkout" "$worktree"
+    printf '%-12s %s is outside the project root\n' "$checkout" "$worktree"
     [[ "$mode" == report ]] || add_refusal external-worktree "$label: $checkout: worktree $worktree is outside the project root"
   done <"$work_dir/external-worktrees"
 }
@@ -122,7 +146,7 @@ report_external_worktrees() {
 
 # Print the files in the home directory of a running project container that a restart loses
 # These are the files that changed after the container setup, outside the volumes.
-report_lost_files() {
+lost_file_rows() {
   local name="$1"
   local home endpoint
   home="$(user_home)"
@@ -135,7 +159,6 @@ report_lost_files() {
   files="$(endpoint_exec "$endpoint" lost-files "$home" "$SETUP_COMPLETE_MARKER" "${excluded[@]}")" \
     || die "cannot list the files of the project container of $name"
   [[ -n "$files" ]] || return 0
-  echo "files that a stop or restart loses (relative to $home)"
   printf '%s\n' "$files" | LC_ALL=C awk -v home="$home/" '
     {
       path = substr($0, length(home) + 1)
@@ -152,8 +175,8 @@ report_lost_files() {
     }
     END {
       for (i = 1; i <= keys; i++) {
-        if (count[order[i]] > 1) printf "  %-44s %d files\n", order[i], count[order[i]]
-        else printf "  %s\n", first[order[i]]
+        if (count[order[i]] > 1) printf "%-44s %d files\n", order[i], count[order[i]]
+        else printf "%s\n", first[order[i]]
       }
     }
   '
@@ -169,16 +192,17 @@ cmd_project_status() {
   document="$(project_document "$name")"
   definition="$(document_definition "$document")" || die "the project document of $name is not valid YAML"
   files="$(document_files_lines "$document")"
+  local lost_files=""
   if project_running "$name"; then
-    echo "container: running (a handoff requires a stopped container)"
-    report_lost_files "$name"
+    print_section State Running
+    lost_files="$(lost_file_rows "$name")"
+    add_refusal running "the container is running: run \"dev project stop --project $name\"" not-allowable
   else
-    echo "container: stopped"
+    print_section State Stopped
   fi
+  print_section "Ephemeral files (relative to $(user_home))" "$lost_files"
   open_project_endpoint "$name" endpoint
-  echo "checkouts"
-  report_checks "$endpoint" "$definition" "$label" source
-  report_external_worktrees "$endpoint" "$definition" "$label" source
+  report_checks_section Checkouts "$endpoint" "$definition" "$label" source
 
   engine_init
   call_with_lines endpoint_exec "$endpoint" scan-project "$(endpoint_root "$endpoint")" -- checkout_vcs_args "$definition" \
@@ -189,14 +213,14 @@ cmd_project_status() {
   engine_join_rules "$engine_dir/resolved" "$engine_dir/differences" \
     | LC_ALL=C awk -v RS="$RS" -v FS="$US" '$2 == "none" { printf "%s%s%s%s%s%s-%s", $1, FS, $4, FS, $5, FS, RS }' \
     >"$engine_dir/unmatched"
-  if [[ -s "$engine_dir/unmatched" ]]; then
-    echo "untracked files that match no rule (not synced)"
-    engine_print_unmatched single-side
-  fi
+  print_section "$(unmatched_title project)" "$(engine_print_unmatched single-side)"
+  section_header Handoff
   if [[ -s "$refusals_file" ]]; then
-    check_refusals "handoff from $label"
+    section_items "Blocked from $label"
+    section_items "$(section_items "$(refusal_rows)")"
+    die_refused "handoff from $label"
   fi
-  echo "A handoff from $label is possible"
+  section_items "Ready from $label"
 }
 
 # ---------------------------------------------------------------------------
@@ -221,8 +245,8 @@ resolve_control_object() {
   fi
   if [[ -z "$strategy" ]]; then
     {
-      echo "config: $key differs:"
-      diff -u --label "left/$key" --label "right/$key" <("$renderer" "$left") <("$renderer" "$right") | sed 's/^/  /' || true
+      section_items "$key differs:"
+      section_items "$(section_items "$(diff -u --label "left/$key" --label "right/$key" <("$renderer" "$left") <("$renderer" "$right") || true)")"
     } >&2
     add_refusal config "$key differs: use $flag <strategy>" not-allowable
     return
@@ -289,13 +313,11 @@ cmd_project_merge() {
   right_document="$(side_project_document "$opt_right" "$name")"
 
   local document files
-  echo "config"
+  section_header Config
   document="$(resolve_project_document "$left_document" "$right_document")"
-  if [[ -s "$refusals_file" ]]; then
-    check_refusals "project $mode"
-  fi
+  check_refusals "project $mode"
   validate_project_document "$name (merged)" "$document"
-  echo "  project and files resolved"
+  section_items Resolved
   local definition
   definition="$(document_definition "$document")"
   files="$(document_files_lines "$document")"
@@ -314,10 +336,10 @@ cmd_project_merge() {
     open_project_endpoint "$name" right
   fi
 
-  echo "checkouts of the left side ($opt_left)"
-  report_checks "$left" "$definition" left report
-  echo "checkouts of the right side ($opt_right)"
-  report_checks "$right" "$definition" right report
+  section_header "Checkouts (left, $opt_left)"
+  section_items "$(report_checks "$left" "$definition" left report)" "No issues"
+  section_header "Checkouts (right, $opt_right)"
+  section_items "$(report_checks "$right" "$definition" right report)" "No issues"
 
   call_with_lines engine_run merge "$left" "$right" project "$files" -- checkout_vcs_args "$definition"
   engine_print_plan merge
@@ -434,9 +456,7 @@ read_project_source() {
   source_size="$(project_volume_size "$name")"
   [[ -n "$source_size" ]] || die "project $name has no volume on $label"
   open_stopped_project_endpoint "$name" source_endpoint
-  echo "source checkouts"
-  report_checks "$source_endpoint" "$source_definition" source source
-  report_external_worktrees "$source_endpoint" "$source_definition" source source
+  report_checks_section "Checkouts (source, $label)" "$source_endpoint" "$source_definition" source source
 }
 
 record_source_manifests() {
@@ -462,9 +482,9 @@ check_project_target() {
   done
   [[ -n "$(project_volume_size "$name")" ]] || return 0
   open_stopped_project_endpoint "$name" target_endpoint
-  echo "target checkouts"
-  report_restore_checks "$target_endpoint" "$source_definition" "$work_dir/manifests" target target
-  report_external_worktrees "$target_endpoint" "$target_definition" target target
+  section_header "Checkouts (target, $(current_side))"
+  section_items "$(report_restore_checks "$target_endpoint" "$source_definition" "$work_dir/manifests" target target
+    report_external_worktrees "$target_endpoint" "$target_definition" target target)" "No issues"
 }
 
 # Make the project replica on the current side a copy of the source snapshot
@@ -520,7 +540,7 @@ cmd_project_handoff() {
       mkdir -p "$work_dir/empty-target"
       planning_target="$(local_endpoint "$work_dir/empty-target")"
     fi
-    echo "plan (the checkouts are restored first, so the file plan can change)"
+    log "The handoff restores the checkouts first, so the file plan can change"
     call_with_lines engine_run handoff "$source_endpoint" "$planning_target" project "$source_files" \
       -- checkout_vcs_args "$source_definition"
     engine_print_plan handoff

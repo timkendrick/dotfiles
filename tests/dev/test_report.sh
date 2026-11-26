@@ -1,0 +1,99 @@
+# shellcheck shell=bash
+# Tests of the report sections of the sync commands
+
+test_report_section_items() {
+  assert_eq "  None" "$(section_items "")"
+  assert_eq "  No issues" "$(section_items "" "No issues")"
+  assert_eq "Files:
+  a
+  b" "$(print_section Files $'a\nb')"
+}
+
+test_report_indent_tool_output() {
+  assert_eq $'    a\r    b\n    c\n\n    d' "$(printf 'a\rb\nc\n\nd' | indent_tool_output 2>/dev/null)"
+}
+
+# shellcheck disable=SC2329
+test_report_with_indented_stderr() {
+  tool() {
+    echo result
+    printf 'progress 1\rprogress 2\n' >&2
+    return 3
+  }
+  local output status=0
+  output="$(with_indented_stderr tool 2>stderr)" || status=$?
+  assert_eq 3 "$status"
+  assert_eq result "$output"
+  assert_eq $'    progress 1\r    progress 2' "$(cat stderr)"
+}
+
+# shellcheck disable=SC2034
+test_report_check_refusals() {
+  work_dir=""
+  opt_allow=""
+  init_refusals
+  add_refusal dirty "source: repo: 1 changed file"
+  add_refusal running "the container is running" not-allowable
+  local output status=0
+  output="$(check_refusals handoff 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_eq "Refused:
+  dirty                source: repo: 1 changed file
+  running              the container is running
+[dev] Error: the handoff refuses" "$output"
+}
+
+# Stub the cluster access of "project status" for a project with no checkouts in the directory root
+# shellcheck disable=SC2034,SC2329
+setup_project_status() {
+  work_dir=""
+  opt_allow=""
+  opt_side=""
+  stub_running=false
+  mkdir -p root
+  require_project() { :; }
+  project_document() { printf 'project:\n  checkouts: []\nfiles:\n  - pattern: notes/**\n    strategy: left\n'; }
+  project_running() { [[ "$stub_running" == true ]]; }
+  lost_file_rows() { echo ".local/state/lesshst"; }
+  user_home() { echo /home/tk; }
+  current_side() { echo ctx/ns; }
+  open_project_endpoint() { printf -v "$2" '%s' "$(local_endpoint "$PWD/root")"; }
+}
+
+test_report_status_ready() {
+  setup_project_status
+  write_file root/notes/a.md a
+  local output
+  output="$(cmd_project_status demo 2>/dev/null)"
+  assert_eq "State:
+  Stopped
+Ephemeral files (relative to /home/tk):
+  None
+Checkouts:
+  No issues
+Untracked files (no project sync rules):
+  None
+Handoff:
+  Ready from ctx/ns" "$output"
+}
+
+test_report_status_blocked() {
+  setup_project_status
+  stub_running=true
+  write_file root/HEAD x
+  local output status=0
+  output="$(cmd_project_status demo 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_eq "State:
+  Running
+Ephemeral files (relative to /home/tk):
+  .local/state/lesshst
+Checkouts:
+  No issues
+Untracked files (no project sync rules):
+  HEAD                                         untracked
+Handoff:
+  Blocked from ctx/ns
+    running              the container is running: run \"dev project stop --project demo\"
+[dev] Error: the handoff from ctx/ns refuses" "$(grep -v '^\[dev\] Scanning' <<<"$output")"
+}

@@ -13,6 +13,8 @@
 engine_dir=""
 # Set to true when the plan has a refusal
 engine_refused=false
+# Kind of entity of the current run: project or state
+engine_kind=""
 # Set to true to scan the left endpoint of a project without checkouts: all its files are candidates.
 # A project backup holds only untracked files, so its restore uses this.
 engine_left_plain=false
@@ -432,30 +434,34 @@ action_description() {
 # Print the plan of the file changes
 engine_print_plan() {
   local mode="$1"
-  local path strategy outcome left_op right_op size count=0 total=0
-  if [[ -s "$engine_dir/actions" ]]; then
-    echo "files"
-    while IFS="$US" read -r -d "$RS" path strategy outcome left_op right_op size; do
-      printf '  %-44s %-20s %s\n' "$path" "$strategy" "$(action_description "$outcome" "$left_op" "$right_op")"
-      if [[ "$left_op" != none || "$right_op" != none ]]; then
-        count=$((count + 1))
-        total=$((total + size))
-      fi
-    done <"$engine_dir/actions"
-  fi
-  if [[ -s "$engine_dir/unmatched" ]]; then
-    echo "unmatched (not synced)"
-    engine_print_unmatched
-  fi
+  local path strategy outcome left_op right_op size count=0 total=0 rows=""
+  while IFS="$US" read -r -d "$RS" path strategy outcome left_op right_op size; do
+    rows+="$(printf '%-44s %-20s %s' "$path" "$strategy" "$(action_description "$outcome" "$left_op" "$right_op")")"$'\n'
+    if [[ "$left_op" != none || "$right_op" != none ]]; then
+      count=$((count + 1))
+      total=$((total + size))
+    fi
+  done <"$engine_dir/actions"
+  print_section Files "${rows%$'\n'}"
+  print_section "$(unmatched_title "$engine_kind")" "$(engine_print_unmatched)"
   if [[ -s "$engine_dir/refusals" ]]; then
-    echo "refused"
     local reason
-    while IFS="$US" read -r -d "$RS" path reason; do
-      printf '  %-44s %s\n' "$path" "$reason"
-    done <"$engine_dir/refusals"
+    print_section Refused "$(while IFS="$US" read -r -d "$RS" path reason; do
+      printf '%-44s %s\n' "$path" "$reason"
+    done <"$engine_dir/refusals")"
   fi
-  echo "total"
-  echo "  $count files to sync, $(human_size "$total")"
+  local noun="files"
+  [[ "$count" -ne 1 ]] || noun="file"
+  print_section Total "$count $noun to sync, $(human_size "$total")"
+}
+
+# Print the title of the report section of the files that match no rule
+# Usage: unmatched_title project|state
+unmatched_title() {
+  case "$1" in
+    project) echo "Untracked files (no project sync rules)" ;;
+    state) echo "Unmatched files (no state rules)" ;;
+  esac
 }
 
 # Print the unmatched paths, grouped by the first directory below their boundary
@@ -482,8 +488,8 @@ engine_print_unmatched() {
     END {
       for (i = 1; i <= keys; i++) {
         key = order[i]
-        if (count[key] > 1) printf "  %-44s %d files differ\n", key, count[key]
-        else printf "  %-44s %s\n", first[key], note[key]
+        if (count[key] > 1) printf "%-44s %d files differ\n", key, count[key]
+        else printf "%-44s %s\n", first[key], note[key]
       }
     }
   ' "$engine_dir/unmatched"
@@ -537,6 +543,7 @@ engine_run() {
   local kind="$4"
   shift 4
   engine_init
+  engine_kind="$kind"
   log "Scanning $(endpoint_label "$left_endpoint") and $(endpoint_label "$right_endpoint")"
   if [[ "$kind" == state ]]; then
     local dirs=()
