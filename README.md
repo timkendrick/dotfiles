@@ -140,7 +140,7 @@ dev restart
 Remove older dev images from the registry (or run `dev image build --prune`):
 
 ```bash
-dev prune
+dev image prune
 ```
 
 Remove the dev container (keeps the home directory):

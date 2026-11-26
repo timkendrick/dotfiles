@@ -41,7 +41,7 @@ _dev_command_options() {
   esac
   case "$1" in
     "image build") print -- --node --registry-port --retain-builder --prune ;;
-    "registry prune") print -- --dry-run ;;
+    "image prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
     reset|destroy) print -- --yes ;;
     "env list"|"env edit") print -- --secret --project ;;
@@ -100,8 +100,8 @@ _dev() {
   case "${#positionals}" in
     0)
       commands=(
-        'image:build the image'
-        'registry:manage the image registry'
+        'image:build and prune the image'
+        'registry:show the registry logs'
         'status:show the settings, projects, state volume and registry tags'
         'reset:delete all projects, the state volume, and the env and plugin secrets'
         'destroy:delete everything'
@@ -116,8 +116,8 @@ _dev() {
       ;;
     1)
       case "$positionals[1]" in
-        image) commands=(build) ;;
-        registry) commands=(prune logs) ;;
+        image) commands=(build prune) ;;
+        registry) commands=(logs) ;;
         env) commands=(list get set unset import edit mount unmount) ;;
         plugins) commands=(sync list reset) ;;
         backup) commands=(create restore) ;;

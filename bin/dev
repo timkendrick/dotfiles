@@ -27,7 +27,7 @@ Image commands:
       --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
       --retain-builder         Keep the BuildKit builder pod after the build, for debugging
       --prune                  After the build, remove the older dev images from the registry
-  registry prune [--dry-run] Remove the dev images from the registry, except the image of the last build
+  image prune [--dry-run]    Remove the dev images from the registry, except the image of the last build
                              and the images that project Deployments run. Then free their space.
                              Do not run this while an image push to the registry runs.
   registry logs [--follow]   Print the logs of the registry
@@ -270,7 +270,7 @@ command_options() {
   esac
   case "$1" in
     "image build") echo "--node --registry-port --retain-builder --prune" ;;
-    "registry prune") echo "--dry-run" ;;
+    "image prune") echo "--dry-run" ;;
     "registry logs") echo "--follow" ;;
     reset|destroy) echo "--yes" ;;
     "env list"|"env edit") echo "--secret --project" ;;
@@ -442,7 +442,7 @@ fi
 
 case "$command_key" in
   "image build") expect_args 0 0; cmd_build ;;
-  "registry prune") expect_args 0 0; cmd_registry_prune ;;
+  "image prune") expect_args 0 0; cmd_image_prune ;;
   "registry logs") expect_args 0 0; cmd_registry_logs ;;
   status) expect_args 0 0; cmd_status ;;
   reset) expect_args 0 0; cmd_reset ;;

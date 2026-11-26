@@ -179,9 +179,9 @@ ensure_registry() {
   wait_for_registry
 }
 
-cmd_registry_prune() {
+cmd_image_prune() {
   resource_exists deployment registry || die "namespace $namespace has no registry: run \"dev image build\" first"
-  prune_registry || die "the registry prune failed"
+  prune_registry || die "the image prune failed"
 }
 
 cmd_registry_logs() {

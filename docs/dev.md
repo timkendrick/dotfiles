@@ -736,9 +736,9 @@ The registry keeps its images in temporary storage. A registry restart loses the
 Each `dev image build` pushes a new tag of the dev image. The registry keeps the older tags until it restarts, and they use space on the node disk. A prune removes them:
 
 ```bash
-dev registry prune --dry-run   # print the tags that a prune removes
-dev registry prune
-dev image build --prune        # build, then prune
+dev image prune --dry-run   # print the tags that a prune removes
+dev image prune
+dev image build --prune     # build, then prune
 ```
 
 A prune keeps these tags of the dev image:
