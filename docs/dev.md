@@ -379,11 +379,11 @@ Every project container mounts these Secrets:
 - the Secrets in the `secrets` field of the project config
 
 ```bash
-dev env import zsh-env/.*.env              # copy local .env files into dev-env
-dev env set GITLAB_TOKEN                   # prompt for the value (or read it from stdin)
-dev env list                               # list the keys (not the values)
-dev env mount aws-credentials              # mount another Secret in all project containers
-dev env set API_KEY --project grfn         # set a key in the project Secret of grfn
+dev env import zsh-env/.*.env                    # copy local .env files into dev-env
+dev env set --key GITLAB_TOKEN                   # prompt for the value (or read it from stdin)
+dev env list                                     # list the keys (not the values)
+dev env mount --existing-secret aws-credentials  # mount another Secret in all project containers
+dev env set --key API_KEY --project grfn         # set a key in the project Secret of grfn
 ```
 
 Changes to Secret values reach new shells in about a minute, without a restart. `dev env mount` and `dev env unmount` restart the running project containers. They do not accept `--project`: add the Secret to the `secrets` field of the project config instead.

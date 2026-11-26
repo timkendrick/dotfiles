@@ -44,7 +44,10 @@ _dev_command_options() {
     "registry prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
     reset|destroy) print -- --yes ;;
-    "env "*) print -- --secret --project --replace ;;
+    "env list"|"env edit") print -- --secret --project ;;
+    "env get"|"env set"|"env unset") print -- --secret --project --key ;;
+    "env import") print -- --secret --project --replace ;;
+    "env mount"|"env unmount") print -- --existing-secret ;;
     "backup create") print -- --overwrite ;;
     "backup restore") print -- --force --yes --node ;;
     "project create") print -- --storage --template --ssh-authorized-key ;;
@@ -74,7 +77,7 @@ _dev() {
   local index
   for (( index = 2; index < CURRENT; index++ )); do
     case "$words[index]" in
-      --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+      --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
         (( index++ ))
         ;;
       -*) ;;
@@ -90,7 +93,7 @@ _dev() {
     --config-strategy|--files-strategy) _dev_executables merge-strategies strategy; return ;;
     --container) _values container dev buildkitd prepare-volumes; return ;;
     --allow) _values -s , kind unpushed dirty conflicts divergent external-worktree target-loss checkout-removal rename; return ;;
-    --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree|--fingerprint) return ;;
+    --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret) return ;;
   esac
 
   local -a commands

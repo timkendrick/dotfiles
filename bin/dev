@@ -36,20 +36,25 @@ Namespace commands:
                              Mounted secrets are deleted only if dev created them.
   destroy [--yes]            Delete everything that reset deletes, plus the registry, the settings
                              and the SSH host entries
-  env <subcommand> [--project <name>]
+  env <subcommand> [--secret <name> | --project <name>]
                              Manage the secrets that provide env vars to the project containers
       list                     List the mounted secrets and their keys (values are not shown)
-      get <key>                Print the value of a key
-      set <key>                Set a key to a value read from a hidden prompt or from stdin
-      unset <key>...           Remove keys
+      get --key <key>          Print the value of a key
+      set --key <key>          Set a key to a value read from a hidden prompt or from stdin
+      unset --key <key> [--key <key>]...
+                               Remove keys
       import [--replace] <file>...
                                Set keys from .env files of KEY=VALUE lines. Quotes are removed.
                                With --replace, remove all keys not in the files.
       edit                     Edit the keys as KEY=VALUE lines in the editor. Quotes are kept.
-      mount <secret>           Mount another secret of the namespace in all project containers
-      unmount <secret>         Unmount a secret
-      --secret <name>          Secret to manage (default: $DEFAULT_ENV_SECRET)
-      --project <name>         Manage the project secret ${PROJECT_PREFIX}<name>-secrets
+      mount --existing-secret <name>
+                               Mount another secret of the namespace in all project containers
+      unmount --existing-secret <name>
+                               Unmount a secret
+      --secret <name>          Secret to manage (default: $DEFAULT_ENV_SECRET). Not for mount and
+                               unmount.
+      --project <name>         Manage the project secret ${PROJECT_PREFIX}<name>-secrets. Not for
+                               mount and unmount.
   plugins <subcommand>       Manage the install plugins that the project containers run when they start
       sync <file>...           Replace all plugin files in the $PLUGINS_SECRET secret with <file>...
       list                     List the plugin files
@@ -240,6 +245,8 @@ opt_options=""
 opt_path=""
 opt_worktrees=()
 opt_fingerprint=""
+opt_keys=()
+opt_existing_secret=""
 opt_from=""
 opt_to=""
 opt_left=""
@@ -264,7 +271,10 @@ command_options() {
     "registry prune") echo "--dry-run" ;;
     "registry logs") echo "--follow" ;;
     reset|destroy) echo "--yes" ;;
-    "env "*) echo "--secret --project --replace" ;;
+    "env list"|"env edit") echo "--secret --project" ;;
+    "env get"|"env set"|"env unset") echo "--secret --project --key" ;;
+    "env import") echo "--secret --project --replace" ;;
+    "env mount"|"env unmount") echo "--existing-secret" ;;
     "backup create") echo "--overwrite" ;;
     "backup restore") echo "--force --yes --node" ;;
     "project create") echo "--storage --template --ssh-authorized-key" ;;
@@ -314,7 +324,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+    --kubeconfig|--context|--namespace|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
@@ -336,6 +346,8 @@ while [[ $# -gt 0 ]]; do
         --path) opt_path="$2" ;;
         --worktree) opt_worktrees+=("$2") ;;
         --fingerprint) opt_fingerprint="$2" ;;
+        --key) opt_keys+=("$2") ;;
+        --existing-secret) opt_existing_secret="$2" ;;
         --from) opt_from="$2" ;;
         --to) opt_to="$2" ;;
         --left) opt_left="$2" ;;

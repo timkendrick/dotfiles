@@ -117,7 +117,7 @@ cmd_env_edit() {
   data="$(secret_data "$opt_secret")"
   for key in $(jq --raw-output 'keys[]' <<<"$data"); do
     value="$(jq --raw-output --arg key "$key" '.[$key]' <<<"$data" | base64 --decode)"
-    [[ "$value" != *$'\n'* ]] || die "$key has a multi-line value: use \"dev env set $key\" instead"
+    [[ "$value" != *$'\n'* ]] || die "$key has a multi-line value: use \"dev env set --key $key\" instead"
     printf '%s=%s\n' "$key" "$value" >>"$work_dir/env"
   done
   touch "$work_dir/env"
@@ -165,26 +165,39 @@ cmd_env_unmount() {
   regenerate_all_project_deployments
 }
 
+# Check that exactly one --key is given
+expect_one_key() {
+  [[ ${#opt_keys[@]} -eq 1 ]] || usage_error "$command_key requires one --key <key>"
+}
+
 # Usage: cmd_env <action> [<argument>...]
 cmd_env() {
   local action="$1"
   shift
   if [[ -n "$opt_project" ]]; then
-    [[ "$action" != mount && "$action" != unmount ]] \
-      || die "env $action does not accept --project: add the secret to the secrets of the project config instead"
     require_project "$opt_project"
     opt_secret="$(project_secret "$opt_project")"
   fi
   opt_secret="${opt_secret:-$DEFAULT_ENV_SECRET}"
   case "$action" in
     list) expect_args 0 0; cmd_env_list ;;
-    get) expect_args 1 1; cmd_env_get "$1" ;;
-    set) expect_args 1 1; cmd_env_set "$1" ;;
-    unset) expect_args 1; cmd_env_unset "$@" ;;
+    get) expect_args 0 0; expect_one_key; cmd_env_get "${opt_keys[0]}" ;;
+    set) expect_args 0 0; expect_one_key; cmd_env_set "${opt_keys[0]}" ;;
+    unset)
+      expect_args 0 0
+      [[ ${#opt_keys[@]} -gt 0 ]] || usage_error "$command_key requires --key <key>"
+      cmd_env_unset "${opt_keys[@]}"
+      ;;
     import) expect_args 1; cmd_env_import "$@" ;;
     edit) expect_args 0 0; cmd_env_edit ;;
-    mount) expect_args 1 1; cmd_env_mount "$1" ;;
-    unmount) expect_args 1 1; cmd_env_unmount "$1" ;;
+    mount)
+      expect_args 0 0; require_option "--existing-secret <name>" "$opt_existing_secret"
+      cmd_env_mount "$opt_existing_secret"
+      ;;
+    unmount)
+      expect_args 0 0; require_option "--existing-secret <name>" "$opt_existing_secret"
+      cmd_env_unmount "$opt_existing_secret"
+      ;;
     *) usage_error "Unknown env subcommand: $action" ;;
   esac
 }
