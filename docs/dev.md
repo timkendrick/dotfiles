@@ -422,7 +422,7 @@ The container entrypoint copies the key to `/tmp/dev-ssh-identity` and adds it a
 ```bash
 dev project ssh-authorized-key add --project grfn ~/.ssh/id_ed25519.pub
 dev project ssh-authorized-key list --project grfn
-dev project ssh-authorized-key remove --project grfn SHA256:x9fK...
+dev project ssh-authorized-key remove --project grfn --fingerprint SHA256:x9fK...
 ```
 
 - `add` takes a file with exactly one public key. If the key is already authorized, `add` prints a notice and changes nothing.
