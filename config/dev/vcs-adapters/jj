@@ -166,7 +166,7 @@ target_branch() {
 }
 
 fetch_remote() {
-  jj --repository "$1" git fetch --quiet --remote "$2" >&2 || die "cannot fetch from $3"
+  jj --repository "$1" git fetch --remote "$2" >&2 || die "cannot fetch from $3"
 }
 
 # Exit with an error if a manifest is not a valid manifest of this adapter
@@ -305,7 +305,7 @@ cmd_clone() {
   local url="$1"
   local path="$2"
   local options="$3"
-  jj git clone --quiet "$url" "$path" >&2
+  jj git clone "$url" "$path" >&2
   apply_track "$path" "$(remote_name "$path" "$url")" "$options"
 }
 

@@ -113,7 +113,7 @@ target_branch() {
 }
 
 fetch_remote() {
-  git -C "$1" fetch --quiet --prune "$2" >&2 || die "cannot fetch from $3"
+  git -C "$1" fetch --prune "$2" >&2 || die "cannot fetch from $3"
 }
 
 # Exit with an error if a manifest is not a valid manifest of this adapter
@@ -236,7 +236,7 @@ cmd_files() {
 cmd_clone() {
   local url="$1"
   local path="$2"
-  git clone --quiet "$url" "$path" >&2
+  git clone --progress "$url" "$path" >&2
 }
 
 cmd_remote_manifest() {
