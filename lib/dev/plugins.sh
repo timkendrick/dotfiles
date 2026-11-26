@@ -47,15 +47,15 @@ cmd_plugins_reset() {
   log_plugins_restart_hint
 }
 
-# Usage: cmd_plugins <action> [<argument>...]
-cmd_plugins() {
+# Usage: cmd_namespace_config_plugins <action> [<argument>...]
+cmd_namespace_config_plugins() {
   local action="$1"
   shift
   case "$action" in
     sync) expect_args 1; cmd_plugins_sync "$@" ;;
     list) expect_args 0 0; cmd_plugins_list ;;
     reset) expect_args 0 0; cmd_plugins_reset ;;
-    *) usage_error "Unknown plugins subcommand: $action" ;;
+    *) usage_error "Unknown command: $command_key" ;;
   esac
 }
 

@@ -116,7 +116,7 @@ dev namespace env import ./zsh-env/.*.env
 Persist local hidden install plugins to the dev container:
 
 ```bash
-dev plugins sync ./scripts/install.d/.*.sh
+dev namespace config plugins sync ./scripts/install.d/.*.sh
 ```
 
 Start the dev container (reads settings from `dev-settings` cluster secret):

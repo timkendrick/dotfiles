@@ -104,8 +104,7 @@ _dev() {
       commands=(
         'image:build and prune the image'
         'registry:show the registry logs'
-        'namespace:manage the namespace, its env var secrets and its backups'
-        'plugins:manage the install plugins'
+        'namespace:manage the namespace, its env var secrets, install plugins and backups'
         'project:manage projects'
         'state:sync the shared state'
       )
@@ -115,9 +114,8 @@ _dev() {
     1)
       case "$positionals[1]" in
         image) commands=(build prune) ;;
-        namespace) commands=(status reset destroy env backup) ;;
+        namespace) commands=(status reset destroy env config backup) ;;
         registry) commands=(logs) ;;
-        plugins) commands=(sync list reset) ;;
         project) commands=(create list show edit delete start stop restart shell port-forward logs proxy env hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
         state) commands=(diff merge handoff) ;;
       esac
@@ -130,12 +128,17 @@ _dev() {
       case "$positionals[1] $positionals[2]" in
         "project checkout") _values subcommand add adopt remove list; return ;;
         "project backup"|"namespace backup") _values subcommand create restore; return ;;
+        "namespace config") _values subcommand plugins; return ;;
         "namespace env") _values subcommand list get set unset import edit mount unmount; return ;;
         "project env") _values subcommand list get set unset import edit; return ;;
         "project ssh-identity") _values subcommand rotate set show; return ;;
         "project ssh-authorized-key") _values subcommand add remove list; return ;;
         "project hook") _values hook sync; return ;;
-        "plugins sync") _files; return ;;
+      esac
+      ;;
+    3)
+      case "$positionals[1] $positionals[2] $positionals[3]" in
+        "namespace config plugins") _values subcommand sync list reset; return ;;
       esac
       ;;
   esac
@@ -143,14 +146,20 @@ _dev() {
   local key="${(j: :)positionals[1,3]}"
   case "$positionals[1]" in
     project) [[ "$positionals[2]" == (checkout|backup|env|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
-    namespace) [[ "$positionals[2]" == (backup|env) ]] || key="${(j: :)positionals[1,2]}" ;;
+    namespace)
+      case "$positionals[2]" in
+        backup|env) ;;
+        config) key="${(j: :)positionals[1,4]}" ;;
+        *) key="${(j: :)positionals[1,2]}" ;;
+      esac
+      ;;
     *) key="${(j: :)positionals[1,2]}" ;;
   esac
   local -a options
   options=(${=$(_dev_command_options "$key")} --kubeconfig --context --namespace --help)
   if [[ "$PREFIX" == -* ]]; then
     _describe 'option' options
-  elif [[ "$key" == (project|namespace)" backup "(create|restore) || "$key" == (project|namespace)" env import" || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
+  elif [[ "$key" == (project|namespace)" backup "(create|restore) || "$key" == (project|namespace)" env import" || "$key" == "namespace config plugins sync" || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
     _files
   fi
 }

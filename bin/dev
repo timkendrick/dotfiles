@@ -56,7 +56,8 @@ Namespace commands:
                                Unmount a secret
       --secret <name>          Secret to manage (default: $DEFAULT_ENV_SECRET). Not for mount and
                                unmount.
-  plugins <subcommand>       Manage the install plugins that the project containers run when they start
+  namespace config plugins <subcommand>
+                             Manage the install plugins that the project containers run when they start
       sync <file>...           Replace all plugin files in the $PLUGINS_SECRET secret with <file>...
       list                     List the plugin files
       reset                    Remove all plugin files
@@ -313,10 +314,11 @@ command_options() {
 # Print the number of leading positionals that name the command
 command_word_count() {
   case "${positionals[0]}" in
-    image|registry|plugins|state) echo 2 ;;
+    image|registry|state) echo 2 ;;
     namespace)
       case "${positionals[1]:-}" in
         backup|env) echo 3 ;;
+        config) echo 4 ;;
         *) echo 2 ;;
       esac
       ;;
@@ -460,7 +462,7 @@ case "$command_key" in
   "namespace reset") expect_args 0 0; cmd_namespace_reset ;;
   "namespace destroy") expect_args 0 0; cmd_namespace_destroy ;;
   "namespace env "*) cmd_namespace_env "${positionals[2]}" ${args[@]+"${args[@]}"} ;;
-  "plugins "*) cmd_plugins "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
+  "namespace config plugins "*) cmd_namespace_config_plugins "${positionals[3]}" ${args[@]+"${args[@]}"} ;;
   "namespace backup create") expect_args 0 1; cmd_namespace_backup_create ${args[@]+"${args[@]}"} ;;
   "namespace backup restore") expect_args 1 1; cmd_namespace_backup_restore "${args[0]}" ;;
   "project create") expect_project_args 0 0; cmd_project_create "$opt_project" ;;

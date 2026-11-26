@@ -444,15 +444,15 @@ Running containers use the changed keys after `dev project restart`.
 
 ## Install plugins
 
-Git ignores the install plugins that start with a dot, so the image does not contain them. `dev plugins` copies such plugin files into the `dev-plugins` Secret. The project containers run the plugin files in this Secret together with the plugins in the image. See [install.md](./install.md#install-plugins) for the plugin file names.
+Git ignores the install plugins that start with a dot, so the image does not contain them. `dev namespace config plugins` copies such plugin files into the `dev-plugins` Secret. The project containers run the plugin files in this Secret together with the plugins in the image. See [install.md](./install.md#install-plugins) for the plugin file names.
 
 ```bash
-dev plugins sync scripts/install.d/.*.sh   # replace the files in dev-plugins with the given files
-dev plugins list                           # list the files
-dev plugins reset                          # remove all files
+dev namespace config plugins sync scripts/install.d/.*.sh   # replace the files in dev-plugins with the given files
+dev namespace config plugins list                           # list the files
+dev namespace config plugins reset                          # remove all files
 ```
 
-`dev plugins sync` removes the files that are not in its arguments.
+`dev namespace config plugins sync` removes the files that are not in its arguments.
 
 The project containers run the plugins when they start. Run `dev project restart --project <name>` to apply changes now. The containers run only `config` files and `env` files. They do not run `packages` files.
 
