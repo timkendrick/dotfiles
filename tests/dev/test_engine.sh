@@ -145,13 +145,51 @@ repo/.env left merged none write" "$(engine_actions)"
   assert_eq "repo|repo" "$(tr "$RS$US" '\n|' <"$engine_dir/changed-right" | grep .)"
 }
 
-test_engine_pattern_literal_prefix() {
-  assert_eq "grfn/.env" "$(pattern_literal_prefix grfn/.env)"
-  assert_eq grfn "$(pattern_literal_prefix 'grfn/**/.env')"
-  assert_eq "" "$(pattern_literal_prefix '**/.env')"
-  assert_eq "" "$(pattern_literal_prefix .env)"
-  assert_eq "" "$(pattern_literal_prefix node_modules/)"
-  assert_eq grfn "$(pattern_literal_prefix /grfn)"
+test_engine_pattern_reaches_worktree() {
+  local pattern worktree expected actual
+  while IFS=' ' read -r pattern worktree expected; do
+    actual=no
+    if pattern_reaches_worktree "$pattern" "$worktree"; then
+      actual=yes
+    fi
+    assert_eq "$expected" "$actual" "$pattern in $worktree"
+  done <<'CASES'
+grfn/.env grfn yes
+grfn/**/.env grfn yes
+/grfn/.env grfn yes
+grfn/ grfn no
+**/.env grfn no
+.env grfn no
+node_modules/ grfn no
+other/.env grfn no
+project/*/.tt/workspace project/bootstrap-cli-d35756ce yes
+/project/*/.tt/workspace project/bootstrap-cli-d35756ce yes
+project/bootstrap-*/.tt/workspace project/bootstrap-cli-d35756ce yes
+project/bootstrap-???-*/x project/bootstrap-cli-d35756ce yes
+project/[bc]*/x project/bootstrap-cli-d35756ce yes
+project/[!b]*/x project/bootstrap-cli-d35756ce no
+project/*/** project/bootstrap-cli-d35756ce yes
+project/** project/bootstrap-cli-d35756ce no
+project/**/.tt/workspace project/bootstrap-cli-d35756ce no
+**/.tt/workspace project/bootstrap-cli-d35756ce no
+*/.tt/workspace repo/task-tree no
+repo/*/.tt/history repo/task-tree yes
+repo/* repo/task-tree yes
+repo/ repo/task-tree no
+task/*/.tt/workspace repo/task-tree no
+CASES
+}
+
+# shellcheck disable=SC2034
+test_engine_project_rules_reach_glob_worktrees() {
+  work_dir=""
+  engine_init
+  printf 'repo%sproject/ws-1%s' "$US" "$RS" >"$engine_dir/worktrees"
+  printf '%s%s' project/ws-1/.tt/workspace "$RS" project/ws-1/.tt/history "$RS" >"$engine_dir/differences"
+  local rules=$'/project/*/.tt/workspace exclude\n**/.tt/history left'
+  assert_eq "project/ws-1/.tt/history|none||project/ws-1
+project/ws-1/.tt/workspace|exclude|$STRATEGIES_PATH/exclude|project/ws-1" \
+    "$(engine_resolve_project_rules "$engine_dir/differences" "$rules" | tr "$RS$US" '\n|' | grep . | LC_ALL=C sort)"
 }
 
 test_engine_human_size() {

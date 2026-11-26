@@ -107,27 +107,33 @@ engine_resolve_state_rules() {
     '
 }
 
-# Print the literal prefix of a files rule pattern: its leading components without glob characters
-# A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix.
-pattern_literal_prefix() {
+# Return 0 if a files rule pattern applies inside a worktree: the leading components of the pattern
+# glob-match the components of the worktree path, one by one, before any "**" component
+# A pattern without a slash (except at the end) matches at any depth, so it does not apply inside a
+# worktree.
+# Usage: pattern_reaches_worktree <pattern> <worktree>
+pattern_reaches_worktree() {
   local pattern="$1"
+  local worktree="$2"
   local trimmed="${pattern%/}"
-  if [[ "$trimmed" != /* && "$trimmed" != */* ]]; then
-    return
-  fi
+  [[ "$trimmed" == /* || "$trimmed" == */* ]] || return 1
   trimmed="${trimmed#/}"
-  local prefix="" component
-  local IFS=/
-  for component in $trimmed; do
-    [[ "$component" != *[\*\?\[\\]* ]] || break
-    prefix="${prefix:+$prefix/}$component"
+  local pattern_components=() worktree_components=()
+  IFS=/ read -r -a pattern_components <<<"$trimmed"
+  IFS=/ read -r -a worktree_components <<<"$worktree"
+  [[ ${#pattern_components[@]} -ge ${#worktree_components[@]} ]] || return 1
+  local index glob
+  for ((index = 0; index < ${#worktree_components[@]}; index++)); do
+    glob="${pattern_components[$index]}"
+    [[ "$glob" != "**" ]] || return 1
+    # shellcheck disable=SC2053
+    [[ "${worktree_components[$index]}" == $glob ]] || return 1
   done
-  echo "$prefix"
 }
 
 # Print "<path> US <strategy> US <executable> US <boundary> RS" for each differing path, with the
 # files rules of a project. The boundary is the worktree that holds the path, or empty.
-# A rule matches inside a worktree only if its literal prefix names the worktree path.
+# A rule matches inside a worktree only if pattern_reaches_worktree accepts it.
 engine_resolve_project_rules() {
   local differences="$1"
   local files_text="$2"
@@ -167,7 +173,7 @@ engine_resolve_project_rules() {
     git init --quiet "$repo"
     git -C "$repo" config core.ignorecase false
   fi
-  local group_file index prefix eligible
+  local group_file index eligible
   for group_file in "$groups"/*; do
     [[ -e "$group_file" ]] || continue
     boundary="${group_file##*/g}"
@@ -177,8 +183,7 @@ engine_resolve_project_rules() {
       pattern="${patterns[$index]}"
       eligible=true
       if [[ -n "$pattern" && -n "$boundary" && "$boundary" != . ]]; then
-        prefix="$(pattern_literal_prefix "$pattern")"
-        [[ "$prefix" == "$boundary" || "$prefix" == "$boundary"/* ]] || eligible=false
+        pattern_reaches_worktree "$pattern" "$boundary" || eligible=false
       fi
       if [[ "$eligible" == true ]]; then
         printf '%s\n' "$pattern" >>"$repo/.git/info/exclude"

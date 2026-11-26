@@ -570,10 +570,13 @@ files:
     strategy: exclude
   - pattern: grfn/.env
     strategy: left
+  - pattern: project/*/.tt/workspace
+    strategy: exclude
 ```
 
 - Each rule has exactly the fields `pattern` and `strategy`.
 - Patterns use gitignore syntax. Paths are relative to the project root. Patterns cannot contain whitespace.
+- A pattern with a slash at the start or in the middle matches from the project root. A pattern without a slash (except at the end) matches at any depth. So `HEAD` matches a file `HEAD` in any directory, and `/HEAD` matches only the file at the project root. For a pattern such as `notes/**`, a leading `/` changes nothing.
 - The last matching rule wins.
 - Negated patterns (`!`) are not supported.
 - `strategy` names an executable in `config/dev/merge-strategies/`.
@@ -584,7 +587,25 @@ The candidate files of a project are the files in the project root, except:
 - files that a checkout tracks. The remote syncs them.
 - `.git` and `.jj` directories.
 
-A rule matches inside a worktree only if the literal prefix of its pattern names the worktree path. The literal prefix is the leading path components without glob characters. A pattern without a slash (except at the end) matches at any depth, so it has no literal prefix. A checkout at `.` is the exception: every rule applies inside it.
+A rule matches inside a worktree only if the leading components of its pattern match every component of the worktree path. dev compares the components one at a time:
+
+- A literal component must equal the worktree component.
+- `*`, `?` and `[...]` match within one component.
+- A `**` before the end of the worktree path stops the match.
+
+For a worktree at `project/ws-1`, e.g. a jj workspace of the checkout `grfn`:
+
+| Pattern | Matches inside `project/ws-1` |
+| --- | --- |
+| `project/ws-1/.env` | Yes |
+| `project/*/.tt/workspace` | Yes |
+| `project/ws-*/.tt/workspace` | Yes |
+| `project/*/**` | Yes |
+| `project/**/.tt/workspace` | No: `**` comes before the end of the worktree path |
+| `**/.tt/workspace` | No |
+| `.tt/workspace` | No: a pattern without a slash has no leading components to compare |
+
+So a broad pattern such as `**` does not reach into a worktree. A checkout at `.` is the exception: every rule applies inside it.
 
 | Path | Tracked | Matched by | Result |
 | --- | --- | --- | --- |
@@ -595,6 +616,8 @@ A rule matches inside a worktree only if the literal prefix of its pattern names
 | `grfn/src/main.ts` | Tracked | Nothing | Synced through the remote |
 | `grfn/.env` | Ignored by git | `grfn/.env` | Synced with `left` |
 | `grfn/node_modules/x` | Ignored by git | Nothing (`**/x` would not match either) | Not synced, warning if it differs |
+| `project/ws-1/.tt/workspace` | Ignored, in the worktree `project/ws-1` | `project/*/.tt/workspace` | Not synced, no warning |
+| `project/ws-1/.tt/history` | Ignored, in the worktree `project/ws-1` | Nothing | Not synced, warning if it differs |
 
 The clean check forbids untracked files that the VCS does not ignore. So the synced files inside a checkout are files that the VCS ignores.
 
