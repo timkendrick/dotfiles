@@ -72,7 +72,7 @@ run_sync_hooks() {
   if ! endpoint_exec "$endpoint" run-hooks "$(endpoint_root "$endpoint")" "$trigger" "$(project_hook "$definition")" \
     ${args[@]+"${args[@]}"}; then
     log "Error: a sync hook failed on $(endpoint_label "$endpoint"). Run it again with:"
-    log "  dev project hook sync $name ${worktrees[*]}"
+    log "  dev project hook sync --project $name ${worktrees[*]}"
     return 1
   fi
 }
@@ -139,7 +139,7 @@ cmd_checkout_add() {
   if [[ "$path" == . ]]; then
     [[ "$opt_overwrite" == false ]] || die "--overwrite does not apply to a checkout at \".\" (the project root)"
     if endpoint_exec "$endpoint" detect "$root" . | grep -qxF "$opt_vcs"; then
-      die "the project root is already a $opt_vcs repository: use \"dev project checkout adopt $name .\" instead"
+      die "the project root is already a $opt_vcs repository: use \"dev project checkout adopt --project $name .\" instead"
     fi
   else
     state="$(endpoint_exec "$endpoint" path-state "$root" "$path")"

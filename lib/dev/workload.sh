@@ -420,7 +420,7 @@ register_ssh_host() {
     proxy_command+=" KUBECONFIG=$(shell_quote "$kubeconfig_value")"
   fi
   proxy_command+=" DEV_KUBECTL=$(shell_quote "$kubectl_path")"
-  proxy_command+=" $(shell_quote "$DEV_SCRIPT_PATH") project proxy $(shell_quote "$name")"
+  proxy_command+=" $(shell_quote "$DEV_SCRIPT_PATH") project proxy --project $(shell_quote "$name")"
   proxy_command+=" --context $(shell_quote "$context_name") --namespace $(shell_quote "$namespace")"
   # ssh expands % tokens in ProxyCommand
   proxy_command="${proxy_command//%/%%}"

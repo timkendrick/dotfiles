@@ -86,7 +86,7 @@ open_stopped_project_endpoint() {
   local name="$1"
   local variable="$2"
   ! project_running "$name" \
-    || die "the project container of $name on $(current_side) is running: stop it with \"dev project stop $name\""
+    || die "the project container of $name on $(current_side) is running: stop it with \"dev project stop --project $name\""
   start_project_helper "$name"
   printf -v "$variable" '%s' "$(pod_endpoint "$(project_helper_pod "$name")" dev "$(project_root "$name")")"
 }

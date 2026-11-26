@@ -26,8 +26,8 @@ Build the image in the cluster, create a project, and start its container:
 
 ```bash
 dev build --node <node>
-dev project create grfn --storage 50Gi
-dev project start grfn
+dev project create --project grfn --storage 50Gi
+dev project start --project grfn
 ```
 
 Pass `--node` on the first build only. It is required only when the cluster has more than one node. All the pods run on this node. Later commands read the node from the namespace settings.
@@ -37,7 +37,7 @@ Pass `--node` on the first build only. It is required only when the cluster has 
 Open a shell in the project root:
 
 ```bash
-dev project shell grfn
+dev project shell --project grfn
 ```
 
 `dev project start` also adds an SSH host named `<project>.<namespace>.<context>.k8s` (e.g. `grfn.tkendrick.colima-k8s.k8s`):
@@ -185,17 +185,17 @@ The project container also gets these env vars:
 ### Project commands
 
 ```bash
-dev project create grfn --storage 50Gi [--template <file>] [--ssh-authorized-key <file>]
+dev project create --project grfn --storage 50Gi [--template <file>] [--ssh-authorized-key <file>]
 dev project list                       # projects, container state and volume size
-dev project show grfn                  # print both config keys
-dev project edit grfn [--files]        # edit project.yaml, or the file rules
-dev project start grfn
-dev project stop grfn
-dev project restart grfn
-dev project shell grfn
-dev project port-forward grfn 3000
-dev project logs grfn [--container buildkitd] [--follow]
-dev project delete grfn [--keep-volume]
+dev project show --project grfn                  # print both config keys
+dev project edit --project grfn [--files]        # edit project.yaml, or the file rules
+dev project start --project grfn
+dev project stop --project grfn
+dev project restart --project grfn
+dev project shell --project grfn
+dev project port-forward --project grfn 3000
+dev project logs --project grfn [--container buildkitd] [--follow]
+dev project delete --project grfn [--keep-volume]
 ```
 
 - `create` requires `--storage`. The size sets the request of the project volume. Use `kubectl` to resize the volume later.
@@ -213,11 +213,11 @@ dev project delete grfn [--keep-volume]
 A checkout is a VCS repository inside the project root. A checkout has one or more worktrees: git worktrees or jj workspaces. Worktrees can lie outside the checkout path, e.g. in a sibling directory, but they must lie inside the project root to sync.
 
 ```bash
-dev project checkout add grfn grfn --vcs jj --url git@gitlab.com:example/grfn.git [--options '{"track":["main"]}']
-dev project checkout adopt grfn tools          # record an existing repository
-dev project checkout sync grfn --path grfn [--force] [--allow <kind>] [--dry-run]
-dev project checkout remove grfn tools [--keep-files]
-dev project checkout list grfn
+dev project checkout add --project grfn grfn --vcs jj --url git@gitlab.com:example/grfn.git [--options '{"track":["main"]}']
+dev project checkout adopt --project grfn tools          # record an existing repository
+dev project checkout sync --project grfn --path grfn [--force] [--allow <kind>] [--dry-run]
+dev project checkout remove --project grfn tools [--keep-files]
+dev project checkout list --project grfn
 ```
 
 - `add` clones the repository and records it in `project.yaml`. It refuses a non-empty path unless `--overwrite` is given. `--options` sets the adapter options, as a JSON object.
@@ -234,7 +234,7 @@ Checkout paths must not nest. Submodules are not supported.
 A checkout with the path `.` makes the project root itself the repository:
 
 ```bash
-dev project checkout add dotfiles . --vcs jj --url https://github.com/timkendrick/dotfiles.git
+dev project checkout add --project dotfiles . --vcs jj --url https://github.com/timkendrick/dotfiles.git
 ```
 
 - A checkout at `.` must be the only checkout of the project.
@@ -245,7 +245,7 @@ dev project checkout add dotfiles . --vcs jj --url https://github.com/timkendric
 
 #### Checkout sync
 
-`dev project checkout sync <project> --path <path>` puts the worktree at the checkout path on the target branch of the remote:
+`dev project checkout sync --project <project> --path <path>` puts the worktree at the checkout path on the target branch of the remote:
 
 1. Clone the checkout if it is missing or empty.
 2. Fetch from the configured remote, and apply the adapter options.
@@ -348,8 +348,8 @@ The hooks run with bash, with the env vars of the project container, including t
 Run the hooks by hand:
 
 ```bash
-dev project hook sync grfn               # all worktrees, then the project hook
-dev project hook sync grfn grfn-feat     # only the listed worktrees (paths relative to the project root)
+dev project hook sync --project grfn               # all worktrees, then the project hook
+dev project hook sync --project grfn grfn-feat     # only the listed worktrees (paths relative to the project root)
 ```
 
 `checkout add` runs the checkout sync hook in the new worktree. It does not run the project sync hook.
@@ -359,8 +359,8 @@ dev project hook sync grfn grfn-feat     # only the listed worktrees (paths rela
 Forward local ports to ports of a project container. The forwarding runs until you press Ctrl-C:
 
 ```bash
-dev project port-forward grfn 3000             # local port 3000 to port 3000
-dev project port-forward grfn 8080:3000 5432   # local port 8080 to port 3000, and 5432 to 5432
+dev project port-forward --project grfn 3000             # local port 3000 to port 3000
+dev project port-forward --project grfn 8080:3000 5432   # local port 8080 to port 3000, and 5432 to 5432
 ```
 
 The forwarded ports listen on `127.0.0.1`. Use `--address 0.0.0.0` to accept connections from other machines on your network. The forwarding stops when the container restarts.
@@ -404,9 +404,9 @@ Register the identity of a project only on the git hosts that the project needs.
 `dev project create` generates the identity and prints its public key. Add the public key to the git hosts, for example as a GitLab or GitHub SSH key.
 
 ```bash
-dev project ssh-identity rotate grfn          # replace the key with a new key
-dev project ssh-identity set grfn <file>      # replace the key with an existing private key without a passphrase
-dev project ssh-identity show grfn            # print the public key
+dev project ssh-identity rotate --project grfn          # replace the key with a new key
+dev project ssh-identity set --project grfn <file>      # replace the key with an existing private key without a passphrase
+dev project ssh-identity show --project grfn            # print the public key
 ```
 
 `rotate` and `set` print the old and the new public key, so that you can update the git hosts. `dev` generates keys in a private temporary directory on the local machine, and deletes the directory after it stores the key.
@@ -420,9 +420,9 @@ The container entrypoint copies the key to `/tmp/dev-ssh-identity` and adds it a
 `dev project create` authorizes one public key: the file of `--ssh-authorized-key`, or the first of `~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub`. If neither exists, `create` warns, and SSH logins fail until you add a key.
 
 ```bash
-dev project ssh-authorized-key add grfn ~/.ssh/id_ed25519.pub
-dev project ssh-authorized-key list grfn
-dev project ssh-authorized-key remove grfn SHA256:x9fK...
+dev project ssh-authorized-key add --project grfn ~/.ssh/id_ed25519.pub
+dev project ssh-authorized-key list --project grfn
+dev project ssh-authorized-key remove --project grfn SHA256:x9fK...
 ```
 
 - `add` takes a file with exactly one public key. If the key is already authorized, `add` prints a notice and changes nothing.
@@ -432,7 +432,7 @@ dev project ssh-authorized-key remove grfn SHA256:x9fK...
 Example:
 
 ```
-$ dev project ssh-authorized-key list grfn
+$ dev project ssh-authorized-key list --project grfn
 SHA256:x9fK...  ED25519  tk@laptop
 SHA256:Qm3a...  ED25519  tk@desktop
 ```
@@ -451,7 +451,7 @@ dev plugins reset                          # remove all files
 
 `dev plugins sync` removes the files that are not in its arguments.
 
-The project containers run the plugins when they start. Run `dev project restart <name>` to apply changes now. The containers run only `config` files and `env` files. They do not run `packages` files.
+The project containers run the plugins when they start. Run `dev project restart --project <name>` to apply changes now. The containers run only `config` files and `env` files. They do not run `packages` files.
 
 ## Merge strategies
 
@@ -578,10 +578,10 @@ Prefer narrow rules that name directories or files. A broad rule such as `**` al
 ### Project commands for sync
 
 ```bash
-dev project status grfn [--side <side>]
-dev project diff grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
-dev project merge grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
-dev project handoff grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
+dev project status --project grfn [--side <side>]
+dev project diff --project grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
+dev project merge --project grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
+dev project handoff --project grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
 ```
 
 `status` checks whether a handoff from one replica would succeed. It reports the adapter findings, the worktrees outside the project root, and the untracked files that match no rule. It exits with a non-zero status if a handoff would refuse.
@@ -630,9 +630,9 @@ The target container stays stopped. `--dry-run` prints the checks and the file p
 Typical use: hand off a project to a server, and let an agent run there overnight.
 
 ```bash
-dev project stop grfn
-dev project handoff grfn --from colima-k8s --to fortress-dev
-dev project start grfn --context fortress-dev
+dev project stop --project grfn
+dev project handoff --project grfn --from colima-k8s --to fortress-dev
+dev project start --project grfn --context fortress-dev
 ```
 
 Project handoff does not sync the shared state. Use `dev state handoff` for that.
@@ -690,8 +690,8 @@ A project backup holds a snapshot of one stopped project replica:
 - the untracked files that the file rules match, except `exclude` rules
 
 ```bash
-dev project backup create grfn [<file>]
-dev project backup restore grfn <file>
+dev project backup create --project grfn [<file>]
+dev project backup restore --project grfn <file>
 ```
 
 A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`).

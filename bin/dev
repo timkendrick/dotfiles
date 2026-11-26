@@ -62,7 +62,7 @@ Namespace commands:
       --yes                    Do not wait $CONFIRMATION_TIMEOUT seconds for Ctrl+C before deleting data
 
 Project commands:
-  project create <name> --storage <size> [--template <file>] [--ssh-authorized-key <file>]
+  project create --project <name> --storage <size> [--template <file>] [--ssh-authorized-key <file>]
                              Create a project with a volume of <size> (e.g. 50Gi). The template is a
                              YAML file with the keys "project" and "files" ("-" reads it from stdin).
                              In env values of project.yaml, \${PROJECT_NAME} and \${PROJECT_DIR}
@@ -72,46 +72,52 @@ Project commands:
                                Public key that may log in to the project containers
                                (default: ~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub)
   project list               List the projects
-  project show <name>        Print the project config
-  project edit <name> [--files]
+  project show --project <name>
+                             Print the project config
+  project edit --project <name> [--files]
                              Edit project.yaml (or the file rules) in the editor
-  project delete <name> [--keep-volume] [--yes]
+  project delete --project <name> [--keep-volume] [--yes]
                              Delete the project resources
-  project start <name> [options]
+  project start --project <name> [options]
                              Start the project container, or apply changed settings to it
       --ssh-port <port>        Expose the SSH server on <port> through a LoadBalancer service.
                                Set to 0 to remove the service.
       --node, --registry-port  Same as for build
-  project stop <name>        Stop the project container. The volume and the config remain.
-  project restart <name>     Replace the project container with a new one
-  project shell <name>       Open an interactive zsh session in the project root
-  project port-forward <name> [--address <addr>] <[local:]remote>...
+  project stop --project <name>
+                             Stop the project container. The volume and the config remain.
+  project restart --project <name>
+                             Replace the project container with a new one
+  project shell --project <name>
+                             Open an interactive zsh session in the project root
+  project port-forward --project <name> [--address <addr>] <[local:]remote>...
                              Forward local ports to the project container until interrupted
-  project logs <name> [--container <name>] [--follow]
+  project logs --project <name> [--container <name>] [--follow]
                              Print the logs of a container: dev (default), buildkitd or prepare-volumes
-  project proxy <name>       Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
-  project ssh-identity <subcommand> <project>
+  project proxy --project <name>
+                             Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
+  project ssh-identity <subcommand> --project <name>
                              Manage the SSH key that the project containers use to connect to other
                              hosts (e.g. git remotes)
-      rotate <project>         Replace the key with a new key and print its public key
-      set <project> <file>     Replace the key with an existing private key without a passphrase
-      show <project>           Print the public key
-  project ssh-authorized-key <subcommand> <project>
+      rotate                   Replace the key with a new key and print its public key
+      set <file>               Replace the key with an existing private key without a passphrase
+      show                     Print the public key
+  project ssh-authorized-key <subcommand> --project <name>
                              Manage the public keys that may log in to the project containers
-      add <project> <file>     Authorize the public key in <file>
-      remove <project> <fingerprint>
-                               Remove the key with <fingerprint> (as "list" prints it)
-      list <project>           Print the fingerprint, the type and the comment of each key
-  project hook <hook> <project> [<worktree>...]
+      add <file>               Authorize the public key in <file>
+      remove <fingerprint>     Remove the key with <fingerprint> (as "list" prints it)
+      list                     Print the fingerprint, the type and the comment of each key
+  project hook <hook> --project <name> [<worktree>...]
                              Run a hook (sync) in all worktrees, or in the listed worktrees
-  project checkout add <project> <path> --vcs <vcs> --url <url> [--options <json>] [--overwrite]
+  project checkout add --project <name> <path> --vcs <vcs> --url <url> [--options <json>]
+                       [--overwrite]
       --options <json>         Options object of the VCS adapter, stored as checkouts[].options.
                                The jj adapter accepts {"track": [<bookmark pattern>...]}.
-  project checkout adopt <project> <path> [--vcs <vcs>] [--url <url>]
+  project checkout adopt --project <name> <path> [--vcs <vcs>] [--url <url>]
                              Add an existing repository as a checkout. The VCS adapter reads the
                              options from the repository config.
-  project checkout remove <project> <path> [--keep-files]
-  project checkout sync <project> --path <path> [--force] [--allow <kind>[,<kind>...]] [--dry-run]
+  project checkout remove --project <name> <path> [--keep-files]
+  project checkout sync --project <name> --path <path> [--force] [--allow <kind>[,<kind>...]]
+                        [--dry-run]
                              Clone the checkout if it is missing, fetch, and put the worktree at
                              <path> on the target branch of the remote: the "branch" option of the
                              checkout, or the default branch of the remote. Run the sync hooks of
@@ -119,18 +125,20 @@ Project commands:
       --force                  Move the worktree even if the move is not a fast-forward
       --allow <kind>           Override refusals of the named kinds (dirty, conflicts, unpushed)
       --dry-run                Print the target and the findings, and change nothing
-  project checkout list <project>
-  project status <project> [--side <side>]
+  project checkout list --project <name>
+  project status --project <name> [--side <side>]
                              Report whether a handoff from this replica would succeed, and the
                              files of a running project container that a restart loses
-  project diff <project> --left <side> --right <side> [--config-strategy <s>] [--files-strategy <s>]
+  project diff --project <name> --left <side> --right <side> [--config-strategy <s>]
+               [--files-strategy <s>]
                              Print the plan of a project merge
-  project merge <project> --left <side> --right <side> [--config-strategy <s>] [--files-strategy <s>]
+  project merge --project <name> --left <side> --right <side> [--config-strategy <s>]
+                [--files-strategy <s>]
                              Merge the project config and the untracked files of two replicas
-  project handoff <project> --from <side> --to <side> [--dry-run]
+  project handoff --project <name> --from <side> --to <side> [--dry-run]
                              Make the target replica a copy of the source replica
-  project backup create <project> [<file>] [--overwrite]
-  project backup restore <project> <file> [--yes]
+  project backup create --project <name> [<file>] [--overwrite]
+  project backup restore --project <name> <file> [--yes]
       --allow <kind>[,<kind>...]
                                Override refusals of the named kinds (handoff, backup)
 
@@ -243,6 +251,10 @@ registry_forward_port=""
 
 # Options that each command accepts, in addition to the global options
 command_options() {
+  case "$1" in
+    "project list") ;;
+    "project "*) printf -- '--project ' ;;
+  esac
   case "$1" in
     build) echo "--node --registry-port --retain-builder --prune" ;;
     "registry prune") echo "--dry-run" ;;
@@ -389,6 +401,13 @@ expect_args() {
   [[ -z "$max" || ${#args[@]} -le "$max" ]] || usage_error "$command_key: unexpected argument: ${args[$max]}"
 }
 
+# Check that --project is given, and check the number of command arguments
+# Usage: expect_project_args <min> [<max>]
+expect_project_args() {
+  [[ -n "$opt_project" ]] || usage_error "$command_key requires --project <name>"
+  expect_args "$@"
+}
+
 if [[ "$command_key" != "project proxy" ]]; then
   load_settings
 fi
@@ -404,36 +423,36 @@ case "$command_key" in
   "plugins "*) cmd_plugins "${positionals[1]}" ${args[@]+"${args[@]}"} ;;
   "backup create") expect_args 0 1; cmd_backup_create ${args[@]+"${args[@]}"} ;;
   "backup restore") expect_args 1 1; cmd_backup_restore "${args[0]}" ;;
-  "project create") expect_args 1 1; cmd_project_create "${args[0]}" ;;
+  "project create") expect_project_args 0 0; cmd_project_create "$opt_project" ;;
   "project list") expect_args 0 0; cmd_project_list ;;
-  "project show") expect_args 1 1; cmd_project_show "${args[0]}" ;;
-  "project edit") expect_args 1 1; cmd_project_edit "${args[0]}" ;;
-  "project delete") expect_args 1 1; cmd_project_delete "${args[0]}" ;;
-  "project start") expect_args 1 1; cmd_project_start "${args[0]}" ;;
-  "project stop") expect_args 1 1; cmd_project_stop "${args[0]}" ;;
-  "project restart") expect_args 1 1; cmd_project_restart "${args[0]}" ;;
-  "project shell") expect_args 1 1; cmd_project_shell "${args[0]}" ;;
-  "project port-forward") expect_args 2; cmd_project_port_forward "${args[@]}" ;;
-  "project logs") expect_args 1 1; cmd_project_logs "${args[0]}" ;;
-  "project proxy") expect_args 1 1; cmd_project_proxy "${args[0]}" ;;
-  "project hook") expect_args 2; cmd_project_hook "${args[@]}" ;;
-  "project ssh-identity rotate") expect_args 1 1; cmd_project_ssh_identity_rotate "${args[0]}" ;;
-  "project ssh-identity set") expect_args 2 2; cmd_project_ssh_identity_set "${args[@]}" ;;
-  "project ssh-identity show") expect_args 1 1; cmd_project_ssh_identity_show "${args[0]}" ;;
-  "project ssh-authorized-key add") expect_args 2 2; cmd_project_ssh_authorized_key_add "${args[@]}" ;;
-  "project ssh-authorized-key remove") expect_args 2 2; cmd_project_ssh_authorized_key_remove "${args[@]}" ;;
-  "project ssh-authorized-key list") expect_args 1 1; cmd_project_ssh_authorized_key_list "${args[0]}" ;;
-  "project checkout add") expect_args 2 2; cmd_checkout_add "${args[@]}" ;;
-  "project checkout adopt") expect_args 2 2; cmd_checkout_adopt "${args[@]}" ;;
-  "project checkout remove") expect_args 2 2; cmd_checkout_remove "${args[@]}" ;;
-  "project checkout list") expect_args 1 1; cmd_checkout_list "${args[0]}" ;;
-  "project checkout sync") expect_args 1 1; cmd_checkout_sync "${args[0]}" ;;
-  "project status") expect_args 1 1; cmd_project_status "${args[0]}" ;;
-  "project diff") expect_args 1 1; cmd_project_merge "${args[0]}" diff ;;
-  "project merge") expect_args 1 1; cmd_project_merge "${args[0]}" merge ;;
-  "project handoff") expect_args 1 1; cmd_project_handoff "${args[0]}" ;;
-  "project backup create") expect_args 1 2; cmd_project_backup_create "${args[@]}" ;;
-  "project backup restore") expect_args 2 2; cmd_project_backup_restore "${args[@]}" ;;
+  "project show") expect_project_args 0 0; cmd_project_show "$opt_project" ;;
+  "project edit") expect_project_args 0 0; cmd_project_edit "$opt_project" ;;
+  "project delete") expect_project_args 0 0; cmd_project_delete "$opt_project" ;;
+  "project start") expect_project_args 0 0; cmd_project_start "$opt_project" ;;
+  "project stop") expect_project_args 0 0; cmd_project_stop "$opt_project" ;;
+  "project restart") expect_project_args 0 0; cmd_project_restart "$opt_project" ;;
+  "project shell") expect_project_args 0 0; cmd_project_shell "$opt_project" ;;
+  "project port-forward") expect_project_args 1; cmd_project_port_forward "$opt_project" "${args[@]}" ;;
+  "project logs") expect_project_args 0 0; cmd_project_logs "$opt_project" ;;
+  "project proxy") expect_project_args 0 0; cmd_project_proxy "$opt_project" ;;
+  "project hook") expect_project_args 1; cmd_project_hook "${args[0]}" "$opt_project" "${args[@]:1}" ;;
+  "project ssh-identity rotate") expect_project_args 0 0; cmd_project_ssh_identity_rotate "$opt_project" ;;
+  "project ssh-identity set") expect_project_args 1 1; cmd_project_ssh_identity_set "$opt_project" "${args[0]}" ;;
+  "project ssh-identity show") expect_project_args 0 0; cmd_project_ssh_identity_show "$opt_project" ;;
+  "project ssh-authorized-key add") expect_project_args 1 1; cmd_project_ssh_authorized_key_add "$opt_project" "${args[0]}" ;;
+  "project ssh-authorized-key remove") expect_project_args 1 1; cmd_project_ssh_authorized_key_remove "$opt_project" "${args[0]}" ;;
+  "project ssh-authorized-key list") expect_project_args 0 0; cmd_project_ssh_authorized_key_list "$opt_project" ;;
+  "project checkout add") expect_project_args 1 1; cmd_checkout_add "$opt_project" "${args[0]}" ;;
+  "project checkout adopt") expect_project_args 1 1; cmd_checkout_adopt "$opt_project" "${args[0]}" ;;
+  "project checkout remove") expect_project_args 1 1; cmd_checkout_remove "$opt_project" "${args[0]}" ;;
+  "project checkout list") expect_project_args 0 0; cmd_checkout_list "$opt_project" ;;
+  "project checkout sync") expect_project_args 0 0; cmd_checkout_sync "$opt_project" ;;
+  "project status") expect_project_args 0 0; cmd_project_status "$opt_project" ;;
+  "project diff") expect_project_args 0 0; cmd_project_merge "$opt_project" diff ;;
+  "project merge") expect_project_args 0 0; cmd_project_merge "$opt_project" merge ;;
+  "project handoff") expect_project_args 0 0; cmd_project_handoff "$opt_project" ;;
+  "project backup create") expect_project_args 0 1; cmd_project_backup_create "$opt_project" ${args[@]+"${args[@]}"} ;;
+  "project backup restore") expect_project_args 1 1; cmd_project_backup_restore "$opt_project" "${args[0]}" ;;
   "state diff") expect_args 0 0; cmd_state_merge diff ;;
   "state merge") expect_args 0 0; cmd_state_merge merge ;;
   "state handoff") expect_args 0 0; cmd_state_handoff ;;

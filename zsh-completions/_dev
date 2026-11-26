@@ -36,6 +36,10 @@ _dev_executables() {
 # Print the options of a command, as in bin/dev
 _dev_command_options() {
   case "$1" in
+    "project list") ;;
+    "project "*) print -n -- '--project ' ;;
+  esac
+  case "$1" in
     build) print -- --node --registry-port --retain-builder --prune ;;
     "registry prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
@@ -125,14 +129,7 @@ _dev() {
         "project ssh-identity") _values subcommand rotate set show; return ;;
         "project ssh-authorized-key") _values subcommand add remove list; return ;;
         "project hook") _values hook sync; return ;;
-        "project "(show|edit|delete|start|stop|restart|shell|port-forward|logs|proxy|status|diff|merge|handoff)) _dev_projects; return ;;
         "plugins sync"|"env import"|"backup restore") _files; return ;;
-      esac
-      ;;
-    3)
-      case "$positionals[1] $positionals[2] $positionals[3]" in
-        "project checkout "*|"project backup "*|"project ssh-identity "*|"project ssh-authorized-key "*) _dev_projects; return ;;
-        "project hook sync") _dev_projects; return ;;
       esac
       ;;
   esac

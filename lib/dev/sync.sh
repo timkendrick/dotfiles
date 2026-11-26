@@ -490,5 +490,5 @@ cmd_project_handoff() {
 
   write_project_target "$name" "$source_endpoint" handoff
   log "Handed off project $name from $opt_from to $opt_to. Start it with:"
-  log "  dev project start $name --context ${opt_to%%/*}$([[ "$opt_to" != */* ]] || echo " --namespace ${opt_to#*/}")"
+  log "  dev project start --project $name --context ${opt_to%%/*}$([[ "$opt_to" != */* ]] || echo " --namespace ${opt_to#*/}")"
 }

@@ -105,7 +105,7 @@ cmd_build() {
   if [[ "$opt_prune" == true ]]; then
     prune_registry || log "Warning: the registry prune failed. Run \"dev registry prune\" to try again."
   fi
-  log "Run \"dev project start <name>\" to start a project container with this image"
+  log "Run \"dev project start --project <name>\" to start a project container with this image"
 }
 
 

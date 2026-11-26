@@ -13,7 +13,7 @@ project_ssh_identity_public_key() {
 require_project_ssh_identity() {
   local name="$1"
   resource_exists secret "$(project_ssh_identity_secret "$name")" \
-    || die "project $name has no SSH identity: run \"dev project ssh-identity rotate $name\""
+    || die "project $name has no SSH identity: run \"dev project ssh-identity rotate --project $name\""
 }
 
 # Store a private and a public key file in the SSH identity secret of a project
@@ -61,7 +61,7 @@ cmd_project_ssh_identity_rotate() {
   generate_project_ssh_identity "$name"
   log "Stored a new SSH identity for project $name"
   log_new_ssh_identity "$name" "$old_key"
-  log "Running project containers use the new key after \"dev project restart $name\"."
+  log "Running project containers use the new key after \"dev project restart --project $name\"."
 }
 
 cmd_project_ssh_identity_set() {
@@ -80,7 +80,7 @@ cmd_project_ssh_identity_set() {
   rm -rf "$key_dir"
   log "Stored $path as the SSH identity of project $name"
   log_new_ssh_identity "$name" "$old_key"
-  log "Running project containers use the new key after \"dev project restart $name\"."
+  log "Running project containers use the new key after \"dev project restart --project $name\"."
 }
 
 cmd_project_ssh_identity_show() {
@@ -88,7 +88,7 @@ cmd_project_ssh_identity_show() {
   require_project "$name"
   local key
   key="$(project_ssh_identity_public_key "$name")"
-  [[ -n "$key" ]] || die "project $name has no SSH identity: run \"dev project ssh-identity rotate $name\""
+  [[ -n "$key" ]] || die "project $name has no SSH identity: run \"dev project ssh-identity rotate --project $name\""
   printf '%s\n' "$key"
 }
 
@@ -179,7 +179,7 @@ write_project_authorized_keys() {
 }
 
 log_authorized_keys_restart_hint() {
-  log "Running project containers use the change after \"dev project restart $1\"."
+  log "Running project containers use the change after \"dev project restart --project $1\"."
 }
 
 cmd_project_ssh_authorized_key_add() {
@@ -207,7 +207,7 @@ cmd_project_ssh_authorized_key_remove() {
   local keys remaining
   keys="$(project_authorized_keys "$name")"
   remaining="$(authorized_keys_without "$keys" "$fingerprint")" \
-    || die "project $name has no authorized key $fingerprint (see \"dev project ssh-authorized-key list $name\")"
+    || die "project $name has no authorized key $fingerprint (see \"dev project ssh-authorized-key list --project $name\")"
   write_project_authorized_keys "$name" "$remaining"
   log "Removed $fingerprint from the authorized keys of project $name"
   if [[ -z "$remaining" ]]; then

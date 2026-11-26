@@ -257,11 +257,11 @@ cmd_project_create() {
   if [[ -n "$authorized_key" ]]; then
     log "Authorized $authorized_key_path for SSH logins"
   else
-    warn "no SSH public key found in ~/.ssh: SSH logins fail until you run \"dev project ssh-authorized-key add $name <file>\""
+    warn "no SSH public key found in ~/.ssh: SSH logins fail until you run \"dev project ssh-authorized-key add --project $name <file>\""
   fi
   generate_project_ssh_identity "$name"
   log_new_ssh_identity "$name"
-  log "Run \"dev project start $name\" to start the project container"
+  log "Run \"dev project start --project $name\" to start the project container"
 }
 
 create_project_volume() {
@@ -380,19 +380,19 @@ checkout_sync_hints() {
     case "$change" in
       sync)
         log "Checkout $path is new or has new options. Sync it with:"
-        log "  dev project checkout sync $name --path $path"
+        log "  dev project checkout sync --project $name --path $path"
         ;;
       url)
         log "The URL of checkout $path changed. Point a remote of the repository at $url"
         log "(\"git remote set-url\" or \"jj git remote set-url\") and sync it with:"
-        log "  dev project checkout sync $name --path $path"
+        log "  dev project checkout sync --project $name --path $path"
         log "Or delete the checkout and clone it again:"
         checkout_replace_hint "$name" "$path" "$vcs" "$url" "$options"
         ;;
       vcs)
         log "The VCS of checkout $path changed to $vcs. Convert the repository (e.g. with"
         log "\"jj git init --colocate\") and sync it with:"
-        log "  dev project checkout sync $name --path $path"
+        log "  dev project checkout sync --project $name --path $path"
         log "Or delete the checkout and clone it again:"
         checkout_replace_hint "$name" "$path" "$vcs" "$url" "$options"
         ;;
@@ -424,10 +424,10 @@ checkout_replace_hint() {
   local vcs="$3"
   local url="$4"
   local options="$5"
-  local add="dev project checkout add $name $path --vcs $vcs --url $url"
+  local add="dev project checkout add --project $name $path --vcs $vcs --url $url"
   local quote="'\\''"
   [[ "$options" == '{}' ]] || add+=" --options '${options//\'/$quote}'"
-  log "  dev project checkout remove $name $path && $add"
+  log "  dev project checkout remove --project $name $path && $add"
 }
 
 cmd_project_delete() {
@@ -493,7 +493,7 @@ cmd_project_start() {
 log_project_startup() {
   local name="$1"
   log "The project container of $name is running"
-  log "  Shell:  dev project shell $name$(global_options_hint)"
+  log "  Shell:  dev project shell --project $name$(global_options_hint)"
   log "  SSH:    ssh $(ssh_host_alias "$name")"
 }
 
@@ -523,13 +523,13 @@ cmd_project_stop() {
     return
   fi
   stop_project_container "$name"
-  log "The volume and the config of $name remain. Run \"dev project start $name\" to start it again."
+  log "The volume and the config of $name remain. Run \"dev project start --project $name\" to start it again."
 }
 
 cmd_project_restart() {
   local name="$1"
   require_project "$name"
-  project_running "$name" || die "the project container of $name is not running: run \"dev project start $name\""
+  project_running "$name" || die "the project container of $name is not running: run \"dev project start --project $name\""
   log "Restarting the project container of $name"
   apply_project_deployment "$name" 1
   kube rollout restart "deployment/$(project_resource "$name")" >/dev/null
@@ -540,7 +540,7 @@ cmd_project_restart() {
 require_running_project() {
   local name="$1"
   validate_project_name "$name"
-  project_running "$name" || die "the project container of $name is not running: run \"dev project start $name\""
+  project_running "$name" || die "the project container of $name is not running: run \"dev project start --project $name\""
 }
 
 cmd_project_shell() {
