@@ -261,6 +261,7 @@ cmd_project_create() {
   fi
   generate_project_ssh_identity "$name"
   log_new_ssh_identity "$name"
+  checkout_sync_hints "$name" "$DEFAULT_PROJECT_YAML" "$project_yaml"
   log "Run \"dev project start --project $name\" to start the project container"
 }
 

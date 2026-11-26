@@ -200,6 +200,7 @@ dev project delete --project grfn [--keep-volume]
 
 - `create` requires `--storage`. The size sets the request of the project volume. Use `kubectl` to resize the volume later.
 - `create` generates the SSH identity of the project and prints its public key. It authorizes the public key of `--ssh-authorized-key`, or your default public key, for SSH logins. See [SSH keys](#ssh-keys).
+- `create` does not clone the checkouts of the template. It prints a `checkout sync` command for each of them. Add the public key to the git hosts before you run them.
 - `edit` validates the result. On an error, it reopens the editor with the errors at the top.
 - `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev image build`.
 - `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
