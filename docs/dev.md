@@ -640,9 +640,9 @@ dev project handoff --project grfn --from colima-k8s --to fortress-dev [--dry-ru
 - `Untracked files (no project sync rules)`: the untracked files that match no rule.
 - `Handoff`: `Ready from <side>`, or `Blocked from <side>` with each reason. A running container blocks a handoff.
 
-`status` exits with a non-zero status if a handoff would refuse.
+`status` exits with status 0 when it can report, also if a handoff is blocked.
 
-The sync commands print the output of the VCS tools, such as fetch progress, inside the section that runs them. This output is indented by 4 spaces, and dimmed if the terminal supports it and `NO_COLOR` is not set.
+The sync commands print the output of the VCS tools, such as fetch progress, inside the section that runs them. The scan of the files runs in the `Files` section, or in the `Untracked files` section of `status`. This output is indented by 4 spaces, and dimmed if the terminal supports it and `NO_COLOR` is not set.
 
 Example output of `status` for a running project container:
 
@@ -661,7 +661,6 @@ Untracked files (no project sync rules):
 Handoff:
   Blocked from colima-k8s/tkendrick
     running              the container is running: run "dev project stop --project grfn"
-[dev] Error: the handoff from colima-k8s/tkendrick refuses
 ```
 
 Example output of `diff`:
@@ -676,6 +675,7 @@ Checkouts (right, fortress-dev):
     Fetching from Git remotes: origin
   No issues
 Files:
+    Scanning colima-k8s/tkendrick and fortress-dev/tkendrick
   .pi/agent/sessions/a.jsonl                   left-else-right      write to right
 Untracked files (no project sync rules):
   None

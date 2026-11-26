@@ -81,9 +81,8 @@ test_report_status_blocked() {
   setup_project_status
   stub_running=true
   write_file root/HEAD x
-  local output status=0
-  output="$(cmd_project_status demo 2>&1)" || status=$?
-  assert_eq 1 "$status"
+  local output
+  output="$(cmd_project_status demo 2>&1)"
   assert_eq "State:
   Running
 Ephemeral files (relative to /home/tk):
@@ -94,6 +93,26 @@ Untracked files (no project sync rules):
   HEAD                                         untracked
 Handoff:
   Blocked from ctx/ns
-    running              the container is running: run \"dev project stop --project demo\"
-[dev] Error: the handoff from ctx/ns refuses" "$(grep -v '^\[dev\] Scanning' <<<"$output")"
+    running              the container is running: run \"dev project stop --project demo\"" "$output"
+}
+
+# shellcheck disable=SC2329
+test_report_status_indents_the_scan_output() {
+  setup_project_status
+  endpoint_exec() { echo "No snapshot needed." >&2; }
+  local output
+  output="$(cmd_project_status demo 2>&1)"
+  assert_contains "$output" "Untracked files (no project sync rules):
+    No snapshot needed.
+  None"
+}
+
+test_report_engine_run_indents_the_scan_output() {
+  state_config 'zsh/**=left'
+  write_file left/zsh/a a
+  mkdir -p right
+  local output
+  output="$(engine_run merge "$(local_endpoint "$PWD/left")" "$(local_endpoint "$PWD/right")" state 2>&1)"
+  assert_eq "Files:
+    Scanning local:$PWD/left and local:$PWD/right" "$output"
 }

@@ -205,22 +205,23 @@ cmd_project_status() {
   report_checks_section Checkouts "$endpoint" "$definition" "$label" source
 
   engine_init
-  call_with_lines endpoint_exec "$endpoint" scan-project "$(endpoint_root "$endpoint")" -- checkout_vcs_args "$definition" \
-    >"$engine_dir/left.scan" || die "cannot scan $label"
+  section_header "$(unmatched_title project)"
+  with_indented_stderr call_with_lines endpoint_exec "$endpoint" scan-project "$(endpoint_root "$endpoint")" \
+    -- checkout_vcs_args "$definition" >"$engine_dir/left.scan" || die "cannot scan $label"
   : >"$engine_dir/right.scan"
   engine_join_scans "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/differences"
   engine_resolve_project_rules "$engine_dir/differences" "$files" >"$engine_dir/resolved"
   engine_join_rules "$engine_dir/resolved" "$engine_dir/differences" \
     | LC_ALL=C awk -v RS="$RS" -v FS="$US" '$2 == "none" { printf "%s%s%s%s%s%s-%s", $1, FS, $4, FS, $5, FS, RS }' \
     >"$engine_dir/unmatched"
-  print_section "$(unmatched_title project)" "$(engine_print_unmatched single-side)"
+  section_items "$(engine_print_unmatched single-side)"
   section_header Handoff
   if [[ -s "$refusals_file" ]]; then
     section_items "Blocked from $label"
     section_items "$(section_items "$(refusal_rows)")"
-    die_refused "handoff from $label"
+  else
+    section_items "Ready from $label"
   fi
-  section_items "Ready from $label"
 }
 
 # ---------------------------------------------------------------------------

@@ -36,14 +36,16 @@ test_engine_state_merge() {
   left="$(local_endpoint "$PWD/left")"
   right="$(local_endpoint "$PWD/right")"
   local plan
-  engine_run merge "$left" "$right" state 2>/dev/null
+  local header
+  header="$(engine_run merge "$left" "$right" state 2>/dev/null)"
+  assert_eq "Files:" "$header"
+  engine_run merge "$left" "$right" state >/dev/null 2>&1
   plan="$(engine_print_plan merge)"
   assert_eq "ssh/known_hosts concat-dedupe-left merged none write
 zsh/history zsh-history merged write write" "$(engine_actions)"
   assert_contains "$plan" "zsh/other"
   assert_not_contains "$plan" "dev/key"
   assert_not_contains "$plan" "zsh/same"
-  assert_contains "$plan" "Files:"
   assert_contains "$plan" "Unmatched files (no state rules):"
   assert_contains "$plan" $'Total:\n  2 files to sync'
   [[ "$engine_refused" == false ]] || fail "the merge refused"

@@ -431,7 +431,8 @@ action_description() {
   esac
 }
 
-# Print the plan of the file changes
+# Print the plan of the file changes: the items of the "Files" report section that engine_run
+# starts, and the sections that follow it
 engine_print_plan() {
   local mode="$1"
   local path strategy outcome left_op right_op size count=0 total=0 rows=""
@@ -442,7 +443,7 @@ engine_print_plan() {
       total=$((total + size))
     fi
   done <"$engine_dir/actions"
-  print_section Files "${rows%$'\n'}"
+  section_items "${rows%$'\n'}"
   print_section "$(unmatched_title "$engine_kind")" "$(engine_print_unmatched)"
   if [[ -s "$engine_dir/refusals" ]]; then
     local reason
@@ -532,6 +533,8 @@ engine_apply_side() {
 }
 
 # Compare the files of two endpoints and plan the merge
+# Prints the header of the "Files" report section, and the output of the scans below it. The items of
+# the section follow in engine_print_plan.
 # Usage: engine_run <mode> <left-endpoint> <right-endpoint> state
 #        engine_run <mode> <left-endpoint> <right-endpoint> project <files-rules> <checkout> <vcs> ...
 # <mode> is diff, merge or handoff. In a handoff, every matched rule uses the "left" strategy,
@@ -544,7 +547,8 @@ engine_run() {
   shift 4
   engine_init
   engine_kind="$kind"
-  log "Scanning $(endpoint_label "$left_endpoint") and $(endpoint_label "$right_endpoint")"
+  section_header Files
+  echo "Scanning $(endpoint_label "$left_endpoint") and $(endpoint_label "$right_endpoint")" | indent_tool_output >&2
   if [[ "$kind" == state ]]; then
     local dirs=()
     local dir
@@ -552,9 +556,9 @@ engine_run() {
       dirs+=("$dir")
     done
     write_state_rules "$engine_dir/state-rules"
-    endpoint_exec "$left_endpoint" scan-state "$(endpoint_root "$left_endpoint")" ${dirs[@]+"${dirs[@]}"} >"$engine_dir/left.scan" \
+    with_indented_stderr endpoint_exec "$left_endpoint" scan-state "$(endpoint_root "$left_endpoint")" ${dirs[@]+"${dirs[@]}"} >"$engine_dir/left.scan" \
       || die "cannot scan $(endpoint_label "$left_endpoint")"
-    endpoint_exec "$right_endpoint" scan-state "$(endpoint_root "$right_endpoint")" ${dirs[@]+"${dirs[@]}"} >"$engine_dir/right.scan" \
+    with_indented_stderr endpoint_exec "$right_endpoint" scan-state "$(endpoint_root "$right_endpoint")" ${dirs[@]+"${dirs[@]}"} >"$engine_dir/right.scan" \
       || die "cannot scan $(endpoint_label "$right_endpoint")"
     engine_join_scans "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/differences"
     engine_resolve_state_rules "$engine_dir/differences" >"$engine_dir/resolved"
@@ -563,9 +567,9 @@ engine_run() {
     shift
     local left_args=("$@")
     [[ "$engine_left_plain" == false ]] || left_args=()
-    endpoint_exec "$left_endpoint" scan-project "$(endpoint_root "$left_endpoint")" ${left_args[@]+"${left_args[@]}"} >"$engine_dir/left.scan" \
+    with_indented_stderr endpoint_exec "$left_endpoint" scan-project "$(endpoint_root "$left_endpoint")" ${left_args[@]+"${left_args[@]}"} >"$engine_dir/left.scan" \
       || die "cannot scan $(endpoint_label "$left_endpoint")"
-    endpoint_exec "$right_endpoint" scan-project "$(endpoint_root "$right_endpoint")" "$@" >"$engine_dir/right.scan" \
+    with_indented_stderr endpoint_exec "$right_endpoint" scan-project "$(endpoint_root "$right_endpoint")" "$@" >"$engine_dir/right.scan" \
       || die "cannot scan $(endpoint_label "$right_endpoint")"
     engine_join_scans "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/differences"
     engine_resolve_project_rules "$engine_dir/differences" "$files_rules" >"$engine_dir/resolved"
