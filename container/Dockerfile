@@ -74,6 +74,18 @@ RUN XDG_CACHE_HOME=/tmp/build-cache XDG_DATA_HOME=/tmp/build-data \
     /opt/dotfiles/scripts/install --packages --plugin mise \
   && rm -rf /tmp/build-cache /tmp/build-data
 
+# Install the nvim plugins, Mason packages and tree-sitter parsers in ~/.local/share/nvim, using temporary
+# caches that the build then removes
+COPY --chown=$USERNAME:$USERNAME config/nvim /opt/dotfiles/config/nvim
+COPY --chown=$USERNAME:$USERNAME config/lazyvim /opt/dotfiles/config/lazyvim
+COPY --chown=$USERNAME:$USERNAME scripts/install.d/nvim.packages.sh /opt/dotfiles/scripts/install.d/
+RUN NO_COLOR=1 XDG_CACHE_HOME=/tmp/build-cache npm_config_cache=/tmp/build-cache/npm GOPATH=/tmp/build-go \
+    DOTNET_CLI_HOME=/tmp/build-dotnet NUGET_PACKAGES=/tmp/build-cache/nuget/packages \
+    NUGET_HTTP_CACHE_PATH=/tmp/build-cache/nuget/http NUGET_PLUGINS_CACHE_PATH=/tmp/build-cache/nuget/plugins \
+    /opt/dotfiles/scripts/install --packages --plugin nvim \
+  && if [ -d /tmp/build-go ]; then chmod -R u+w /tmp/build-go; fi \
+  && rm -rf /tmp/build-cache /tmp/build-go /tmp/build-dotnet
+
 COPY --chown=$USERNAME:$USERNAME . /opt/dotfiles
 
 # Keep caches in ~/.cache, which the container platform can back with an ephemeral volume

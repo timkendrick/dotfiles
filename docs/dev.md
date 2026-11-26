@@ -4,6 +4,7 @@ The `dev` command runs the dotfiles in Linux containers in a Kubernetes cluster.
 
 - the same shell, editor and agent configuration as the Mac
 - the same `mise` tool versions as the Mac
+- the nvim plugins (at the `lazy-lock.json` versions), Mason packages and tree-sitter parsers, installed in the image
 - a persistent project volume, and persistent shared state such as shell history
 - an SSH server, for terminal and VS Code Remote-SSH sessions
 - a BuildKit sidecar, for image builds inside the dev container
@@ -787,5 +788,6 @@ When a Dev Container starts, it registers the dotfiles configuration in the home
 
 - File names that contain the ASCII control characters 0x1E or 0x1F cannot sync. A scan refuses them.
 - A project container loses tools that `mise use` adds when it restarts. Add the tools to `config/mise/mise.toml` and run `dev image build` instead.
+- A project container loses nvim plugins, Mason packages and tree-sitter parsers that nvim installs or updates at runtime when it restarts. Change the nvim config or `lazy-lock.json` and run `dev image build` instead.
 - A project container loses the caches in `~/.cache` when it restarts.
 - The `sandbox` command has no effect on Linux. It runs the command without restrictions.
