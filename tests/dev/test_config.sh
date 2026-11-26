@@ -85,7 +85,7 @@ test_config_checkout_sync_hints() {
   output="$(checkout_sync_hints demo $'checkouts:\n  - {path: a, vcs: jj, url: u}\n' \
     $'checkouts:\n  - {path: a, vcs: jj, url: v, options: {track: [main]}}\n  - {path: b, vcs: git, url: w}\n' 2>&1)"
   assert_contains "$output" "Point a remote of the repository at v"
-  assert_contains "$output" "dev project checkout remove --project demo a && dev project checkout add --project demo a --vcs jj --url v --options '{\"track\":[\"main\"]}'"
+  assert_contains "$output" "dev project checkout remove --project demo --path a && dev project checkout add --project demo --path a --vcs jj --url v --options '{\"track\":[\"main\"]}'"
   assert_contains "$output" "dev project checkout sync --project demo --path b"
 }
 

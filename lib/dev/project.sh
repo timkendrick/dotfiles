@@ -424,10 +424,10 @@ checkout_replace_hint() {
   local vcs="$3"
   local url="$4"
   local options="$5"
-  local add="dev project checkout add --project $name $path --vcs $vcs --url $url"
+  local add="dev project checkout add --project $name --path $path --vcs $vcs --url $url"
   local quote="'\\''"
   [[ "$options" == '{}' ]] || add+=" --options '${options//\'/$quote}'"
-  log "  dev project checkout remove --project $name $path && $add"
+  log "  dev project checkout remove --project $name --path $path && $add"
 }
 
 cmd_project_delete() {

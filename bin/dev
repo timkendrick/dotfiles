@@ -108,14 +108,14 @@ Project commands:
       list                     Print the fingerprint, the type and the comment of each key
   project hook <hook> --project <name> [<worktree>...]
                              Run a hook (sync) in all worktrees, or in the listed worktrees
-  project checkout add --project <name> <path> --vcs <vcs> --url <url> [--options <json>]
+  project checkout add --project <name> --path <path> --vcs <vcs> --url <url> [--options <json>]
                        [--overwrite]
       --options <json>         Options object of the VCS adapter, stored as checkouts[].options.
                                The jj adapter accepts {"track": [<bookmark pattern>...]}.
-  project checkout adopt --project <name> <path> [--vcs <vcs>] [--url <url>]
+  project checkout adopt --project <name> --path <path> [--vcs <vcs>] [--url <url>]
                              Add an existing repository as a checkout. The VCS adapter reads the
                              options from the repository config.
-  project checkout remove --project <name> <path> [--keep-files]
+  project checkout remove --project <name> --path <path> [--keep-files]
   project checkout sync --project <name> --path <path> [--force] [--allow <kind>[,<kind>...]]
                         [--dry-run]
                              Clone the checkout if it is missing, fetch, and put the worktree at
@@ -269,9 +269,9 @@ command_options() {
     "project start") echo "--ssh-port --node --registry-port" ;;
     "project port-forward") echo "--address" ;;
     "project logs") echo "--container --follow" ;;
-    "project checkout add") echo "--vcs --url --options --overwrite" ;;
-    "project checkout adopt") echo "--vcs --url" ;;
-    "project checkout remove") echo "--keep-files" ;;
+    "project checkout add") echo "--path --vcs --url --options --overwrite" ;;
+    "project checkout adopt") echo "--path --vcs --url" ;;
+    "project checkout remove") echo "--path --keep-files" ;;
     "project checkout sync") echo "--path --force --allow --dry-run" ;;
     "project status") echo "--side" ;;
     "project diff"|"project merge") echo "--left --right --config-strategy --files-strategy" ;;
@@ -401,10 +401,16 @@ expect_args() {
   [[ -z "$max" || ${#args[@]} -le "$max" ]] || usage_error "$command_key: unexpected argument: ${args[$max]}"
 }
 
+# Check that a required option is given
+# Usage: require_option <synopsis> <value>
+require_option() {
+  [[ -n "$2" ]] || usage_error "$command_key requires $1"
+}
+
 # Check that --project is given, and check the number of command arguments
 # Usage: expect_project_args <min> [<max>]
 expect_project_args() {
-  [[ -n "$opt_project" ]] || usage_error "$command_key requires --project <name>"
+  require_option "--project <name>" "$opt_project"
   expect_args "$@"
 }
 
@@ -442,11 +448,23 @@ case "$command_key" in
   "project ssh-authorized-key add") expect_project_args 1 1; cmd_project_ssh_authorized_key_add "$opt_project" "${args[0]}" ;;
   "project ssh-authorized-key remove") expect_project_args 1 1; cmd_project_ssh_authorized_key_remove "$opt_project" "${args[0]}" ;;
   "project ssh-authorized-key list") expect_project_args 0 0; cmd_project_ssh_authorized_key_list "$opt_project" ;;
-  "project checkout add") expect_project_args 1 1; cmd_checkout_add "$opt_project" "${args[0]}" ;;
-  "project checkout adopt") expect_project_args 1 1; cmd_checkout_adopt "$opt_project" "${args[0]}" ;;
-  "project checkout remove") expect_project_args 1 1; cmd_checkout_remove "$opt_project" "${args[0]}" ;;
+  "project checkout add")
+    expect_project_args 0 0; require_option "--path <path>" "$opt_path"
+    cmd_checkout_add "$opt_project" "$opt_path"
+    ;;
+  "project checkout adopt")
+    expect_project_args 0 0; require_option "--path <path>" "$opt_path"
+    cmd_checkout_adopt "$opt_project" "$opt_path"
+    ;;
+  "project checkout remove")
+    expect_project_args 0 0; require_option "--path <path>" "$opt_path"
+    cmd_checkout_remove "$opt_project" "$opt_path"
+    ;;
   "project checkout list") expect_project_args 0 0; cmd_checkout_list "$opt_project" ;;
-  "project checkout sync") expect_project_args 0 0; cmd_checkout_sync "$opt_project" ;;
+  "project checkout sync")
+    expect_project_args 0 0; require_option "--path <path>" "$opt_path"
+    cmd_checkout_sync "$opt_project" "$opt_path"
+    ;;
   "project status") expect_project_args 0 0; cmd_project_status "$opt_project" ;;
   "project diff") expect_project_args 0 0; cmd_project_merge "$opt_project" diff ;;
   "project merge") expect_project_args 0 0; cmd_project_merge "$opt_project" merge ;;

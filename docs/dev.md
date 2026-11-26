@@ -213,10 +213,10 @@ dev project delete --project grfn [--keep-volume]
 A checkout is a VCS repository inside the project root. A checkout has one or more worktrees: git worktrees or jj workspaces. Worktrees can lie outside the checkout path, e.g. in a sibling directory, but they must lie inside the project root to sync.
 
 ```bash
-dev project checkout add --project grfn grfn --vcs jj --url git@gitlab.com:example/grfn.git [--options '{"track":["main"]}']
-dev project checkout adopt --project grfn tools          # record an existing repository
+dev project checkout add --project grfn --path grfn --vcs jj --url git@gitlab.com:example/grfn.git [--options '{"track":["main"]}']
+dev project checkout adopt --project grfn --path tools   # record an existing repository
 dev project checkout sync --project grfn --path grfn [--force] [--allow <kind>] [--dry-run]
-dev project checkout remove --project grfn tools [--keep-files]
+dev project checkout remove --project grfn --path tools [--keep-files]
 dev project checkout list --project grfn
 ```
 
@@ -234,7 +234,7 @@ Checkout paths must not nest. Submodules are not supported.
 A checkout with the path `.` makes the project root itself the repository:
 
 ```bash
-dev project checkout add --project dotfiles . --vcs jj --url https://github.com/timkendrick/dotfiles.git
+dev project checkout add --project dotfiles --path . --vcs jj --url https://github.com/timkendrick/dotfiles.git
 ```
 
 - A checkout at `.` must be the only checkout of the project.

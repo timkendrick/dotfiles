@@ -139,7 +139,7 @@ cmd_checkout_add() {
   if [[ "$path" == . ]]; then
     [[ "$opt_overwrite" == false ]] || die "--overwrite does not apply to a checkout at \".\" (the project root)"
     if endpoint_exec "$endpoint" detect "$root" . | grep -qxF "$opt_vcs"; then
-      die "the project root is already a $opt_vcs repository: use \"dev project checkout adopt --project $name .\" instead"
+      die "the project root is already a $opt_vcs repository: use \"dev project checkout adopt --project $name --path .\" instead"
     fi
   else
     state="$(endpoint_exec "$endpoint" path-state "$root" "$path")"
@@ -242,8 +242,7 @@ print_manifest_body() {
 
 cmd_checkout_sync() {
   local name="$1"
-  local path="$opt_path"
-  [[ -n "$path" ]] || die "checkout sync requires --path"
+  local path="$2"
   require_project "$name"
   local definition checkout_definition
   definition="$(project_definition "$name")"
