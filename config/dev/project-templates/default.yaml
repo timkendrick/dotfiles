@@ -13,9 +13,9 @@ project:
     PNPM_CONFIG_STORE_DIR: ${PROJECT_DIR}/.pnpm-store
   checkouts: []
 files:
-  - pattern: .pi/agent/sessions/**
+  - pattern: /.nvim/sessions/**
     strategy: left-else-right
-  - pattern: .nvim/sessions/**
+  - pattern: /.pi/agent/sessions/**
     strategy: left-else-right
-  - pattern: .pnpm-store/**
+  - pattern: /.pnpm-store/**
     strategy: exclude
