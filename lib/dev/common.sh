@@ -300,10 +300,29 @@ current_side() {
 # ---------------------------------------------------------------------------
 
 settings_json='{}'
+# Set by load_settings: "configmap" or "namespace" if the settings ConfigMap or the namespace does
+# not exist, and empty otherwise
+settings_missing=""
 
+# Load the settings of the namespace
+# A missing settings ConfigMap or namespace gives empty settings. Exit with an error if kubectl fails
+# for another reason.
 load_settings() {
-  settings_json="$(kube get configmap "$SETTINGS_CONFIGMAP" --output json 2>/dev/null | jq '.data // {}')" || settings_json='{}'
-  [[ -n "$settings_json" ]] || settings_json='{}'
+  ensure_work_dir
+  local errors="$work_dir/settings-errors" configmap
+  settings_missing=""
+  if configmap="$(kube get configmap "$SETTINGS_CONFIGMAP" --output json 2>"$errors")"; then
+    settings_json="$(jq '.data // {}' <<<"$configmap")" || die "the $SETTINGS_CONFIGMAP ConfigMap of namespace $namespace is not valid JSON"
+    return
+  fi
+  settings_json='{}'
+  local message
+  message="$(cat "$errors")"
+  case "$message" in
+    *"(NotFound): configmaps \"$SETTINGS_CONFIGMAP\" not found"*) settings_missing=configmap ;;
+    *"(NotFound): namespaces \"$namespace\" not found"*) settings_missing=namespace ;;
+    *) die "cannot read the settings of namespace $namespace of $(resolve_context):"$'\n'"  ${message//$'\n'/$'\n'  }" ;;
+  esac
 }
 
 setting() {
@@ -332,7 +351,11 @@ save_settings() {
 
 # Exit with an error unless "dev namespace setup" stored the settings of the namespace
 require_setup() {
-  [[ -n "$(setting engine)" ]] || die "namespace $namespace of $(resolve_context) is not set up: run \"dev namespace setup\""
+  [[ -z "$(setting engine)" ]] || return 0
+  if [[ "$settings_missing" == namespace ]]; then
+    die "namespace $namespace does not exist on $(resolve_context): run \"dev namespace setup\""
+  fi
+  die "namespace $namespace of $(resolve_context) is not set up: run \"dev namespace setup\""
 }
 
 # Exit with an error unless the namespace has a built image

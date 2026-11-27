@@ -150,3 +150,58 @@ test_namespace_require_setup() {
   stub_namespace_setup '{"engine": "docker"}'
   assert_status 0 require_setup
 }
+
+# Replace kubectl with a stub that prints stub_output, prints stub_error to stderr and exits with
+# stub_status
+# shellcheck disable=SC2034,SC2329
+stub_settings_read() {
+  work_dir=""
+  namespace=ns
+  kube_args=()
+  context=ctx
+  stub_output="$1"
+  stub_error="$2"
+  stub_status="$3"
+  kubectl() {
+    printf '%s' "$stub_output"
+    printf '%s' "$stub_error" >&2
+    return "$stub_status"
+  }
+}
+
+test_namespace_load_settings() {
+  stub_settings_read '{"data": {"engine": "host"}}' "Warning: something" 0
+  load_settings
+  assert_eq host "$(setting engine)"
+  assert_eq "" "$settings_missing"
+  assert_status 0 require_setup
+}
+
+test_namespace_load_settings_missing_configmap() {
+  stub_settings_read "" 'Error from server (NotFound): configmaps "dev-settings" not found' 1
+  load_settings
+  assert_eq '{}' "$settings_json"
+  assert_eq configmap "$settings_missing"
+  local output
+  output="$(require_setup 2>&1)" && fail "expected an error"
+  assert_eq '[dev] Error: namespace ns of ctx is not set up: run "dev namespace setup"' "$output"
+}
+
+test_namespace_load_settings_missing_namespace() {
+  stub_settings_read "" 'Error from server (NotFound): namespaces "ns" not found' 1
+  load_settings
+  assert_eq '{}' "$settings_json"
+  assert_eq namespace "$settings_missing"
+  local output
+  output="$(require_setup 2>&1)" && fail "expected an error"
+  assert_eq '[dev] Error: namespace ns does not exist on ctx: run "dev namespace setup"' "$output"
+}
+
+test_namespace_load_settings_other_error() {
+  stub_settings_read "" $'The connection to the server 127.0.0.1:6443 was refused\nretry' 1
+  local output
+  output="$(load_settings 2>&1)" && fail "expected an error"
+  assert_eq '[dev] Error: cannot read the settings of namespace ns of ctx:
+  The connection to the server 127.0.0.1:6443 was refused
+  retry' "$output"
+}
