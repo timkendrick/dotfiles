@@ -1,7 +1,7 @@
 # Project dev container, with a container engine sidecar
-# bin/dev fills in the names, the labels, the image, the node, the project volume mounts and the env
-# vars. It keeps the sidecar, the volumes and the env vars of the engine in the namespace settings,
-# and removes those of the other engine. It also derives the helper pod of the project from this
+# bin/dev fills in the names, the labels, the image, the node, the project volume mounts, the env
+# vars and the lifecycle hooks of the project. It keeps the sidecar, the volumes and the env vars of
+# the engine in the namespace settings, and removes those of the other engine. It also derives the helper pod of the project from this
 # template, without a sidecar.
 apiVersion: apps/v1
 kind: Deployment
@@ -13,6 +13,8 @@ spec:
     type: Recreate
   template:
     spec:
+      # Time for the shutdown hook of the project (preStop) and the exit of the SSH server
+      terminationGracePeriodSeconds: 60
       # Resolve names with at least one dot (e.g. mise.jdx.dev) as absolute names first.
       # With the Kubernetes default of ndots:5, the resolver first appends the search domains that the
       # pod inherits from the node, and a wildcard record in such a domain can capture external names.

@@ -145,6 +145,7 @@ project_pod_spec() {
     --arg env_mount_dir "$ENV_MOUNT_DIR" \
     --arg helper_ready "/tmp/dev-helper-ready" \
     --arg entrypoint "$IMAGE_DOTFILES_PATH/container/entrypoint" \
+    --arg hook "$IMAGE_DOTFILES_PATH/container/hook" \
     --argjson definition "$definition" \
     --argjson state_dirs "$(printf '%s\n' ${state_dirs[@]+"${state_dirs[@]}"} | lines_to_json)" \
     --argjson secrets "$(project_env_secrets "$name" "$definition" | lines_to_json)" \
@@ -225,10 +226,21 @@ project_pod_spec() {
       )
     | .volumes += [{name: "project", persistentVolumeClaim: {claimName: $claim}}]
       + ($env_secrets | map({name: "env-\(.index)", secret: {secretName: .secret, optional: true}}))
+    | ($definition.hooks.startup // "") as $startup_hook
+    | ($definition.hooks.shutdown // "") as $shutdown_hook
     | if $workspace then
         .containers[0].volumeMounts += [{name: "cache", mountPath: ($home + "/.cache")}]
           + ($state_dirs | map({name: "state", mountPath: ($home + "/.local/state/" + .), subPath: .}))
         | .volumes += [{name: "state", persistentVolumeClaim: {claimName: $state_claim}}]
+        | .containers[0].env += (
+            [{name: "DEV_HOOK_STARTUP", value: $startup_hook}, {name: "DEV_HOOK_SHUTDOWN", value: $shutdown_hook}]
+            | map(select(.value != ""))
+          )
+        | if $shutdown_hook != "" then
+            .containers[0].lifecycle = {
+              preStop: {exec: {command: ["bash", "-c", ($hook + " shutdown stop >/proc/1/fd/1 2>&1")]}}
+            }
+          else . end
       else
         .volumes |= without(["cache"])
         | .containers[0].env |= without(["DEV_CONTAINER_ENGINE"])

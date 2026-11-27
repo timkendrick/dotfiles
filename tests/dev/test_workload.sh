@@ -259,3 +259,28 @@ test_workload_project_state_clash() {
   stub_pod_spec_inputs '{}' buildkit '["nvim"]'
   assert_status 0 project_pod_spec grfn workspace
 }
+
+test_workload_lifecycle_hooks() {
+  stub_pod_spec_inputs '{"hooks": {"sync": "s", "startup": "docker compose up -d", "shutdown": "docker compose down"}}'
+  local spec
+  spec="$(project_pod_spec grfn workspace)"
+  assert_eq "docker compose up -d" "$(jq --raw-output '.spec.containers[0].env[] | select(.name == "DEV_HOOK_STARTUP") | .value' <<<"$spec")"
+  assert_eq "docker compose down" "$(jq --raw-output '.spec.containers[0].env[] | select(.name == "DEV_HOOK_SHUTDOWN") | .value' <<<"$spec")"
+  assert_eq '["bash","-c","/opt/dotfiles/container/hook shutdown stop >/proc/1/fd/1 2>&1"]' \
+    "$(jq --compact-output '.spec.containers[0].lifecycle.preStop.exec.command' <<<"$spec")"
+  assert_eq 60 "$(jq '.spec.terminationGracePeriodSeconds' <<<"$spec")"
+
+  spec="$(project_pod_spec grfn helper)"
+  assert_not_contains "$(jq --raw-output '.spec.containers[0].env[].name' <<<"$spec")" DEV_HOOK_
+  assert_eq null "$(jq '.spec.containers[0].lifecycle' <<<"$spec")"
+  assert_eq 0 "$(jq '.spec.terminationGracePeriodSeconds' <<<"$spec")"
+}
+
+test_workload_without_lifecycle_hooks() {
+  stub_pod_spec_inputs '{"hooks": {"sync": "s", "startup": ""}}'
+  local spec
+  spec="$(project_pod_spec grfn workspace)"
+  assert_not_contains "$(jq --raw-output '.spec.containers[0].env[].name' <<<"$spec")" DEV_HOOK_
+  assert_eq null "$(jq '.spec.containers[0].lifecycle' <<<"$spec")"
+  assert_eq 60 "$(jq '.spec.terminationGracePeriodSeconds' <<<"$spec")"
+}
