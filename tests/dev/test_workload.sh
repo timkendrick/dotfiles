@@ -180,10 +180,13 @@ test_workload_wait_unless_image_missing() {
   stub_pod_spec_inputs '{}' host
   stub_reasons=ErrImageNeverPull
   pod_waiting_reasons() { echo "$stub_reasons"; }
-  local output status=0
-  output="$(wait_unless_image_missing "a=b" sleep 30 2>&1)" || status=$?
+  slow_wait() { sleep 30; }
+  local output status=0 start
+  start="$SECONDS"
+  output="$(wait_unless_image_missing "a=b" slow_wait 2>&1)" || status=$?
   assert_eq 1 "$status"
   assert_contains "$output" "does not have the image dev-ns:t1"
+  [[ $((SECONDS - start)) -lt 10 ]] || fail "the wait continued after the image was found missing"
   stub_reasons=ContainerCreating
   assert_status 0 wait_unless_image_missing pod-1 true
   assert_status 3 wait_unless_image_missing pod-1 sh -c 'exit 3'

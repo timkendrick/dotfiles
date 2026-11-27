@@ -349,6 +349,8 @@ wait_unless_image_missing() {
   local pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if pod_waiting_reasons "${pods[@]}" | grep -qxF ErrImageNeverPull; then
+      # A shell function runs in a subshell, whose child processes outlive it
+      pkill -P "$pid" 2>/dev/null || true
       kill "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
       die "node $(setting node) does not have the image $(dev_image): run \"dev image build\""
