@@ -73,6 +73,7 @@ test_state_config_errors() {
 
 test_state_config_of_the_dotfiles() {
   assert_eq "dev
+github-copilot
 node
 ssh
 zsh" "$(persisted_state_dirs)"
