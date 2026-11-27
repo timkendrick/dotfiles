@@ -294,7 +294,9 @@ cmd_checkout_sync() {
     || die "cannot read the target of $path from the remote"
   section_items "$(print_manifest_body "$work_dir/manifests")"
   section_header Checks
-  section_items "$(report_restore_checks "$endpoint" "$checkout_definition" "$work_dir/manifests" "$label" sync)" "No issues"
+  local items
+  items="$(report_restore_checks "$endpoint" "$checkout_definition" "$work_dir/manifests" "$label" sync)" || exit 1
+  section_items "$items" "No issues"
   check_refusals "sync of $path"
   [[ "$opt_dry_run" == false ]] || return 0
 

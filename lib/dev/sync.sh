@@ -63,6 +63,25 @@ die_refused() {
   die "the $operation refuses"
 }
 
+# Set to true to report a failed checkout check in its section and continue, instead of exiting
+report_check_failures=false
+
+# Report a failed checkout check, or exit with an error unless report_check_failures is true
+# A reported failure prints a section item, records a check-failed refusal and marks the command as
+# failed for exit_on_check_failures.
+check_failed() {
+  local detail="$1"
+  [[ "$report_check_failures" == true ]] || die "$detail"
+  echo "Check failed: $detail"
+  add_refusal check-failed "$detail" not-allowable
+  printf '%s\n' "$detail" >>"$work_dir/check-failures"
+}
+
+# Exit with an error if check_failed reported a failure
+exit_on_check_failures() {
+  [[ ! -s "$work_dir/check-failures" ]] || die "the checkout checks failed"
+}
+
 # Print "<checkout> US <kind> US <severity> US <detail> RS" finding records, and record their refusals
 # Usage: report_findings <findings> <label> <refusal-mode>
 # <refusal-mode> is "source" (refusals of the finding kinds), "target" (refusals of kind
@@ -93,7 +112,9 @@ report_checks_section() {
   local title="$1"
   shift
   section_header "$title"
-  section_items "$(report_checks "$@"; report_external_worktrees "$@")" "No issues"
+  local items
+  items="$(report_checks "$@"; report_external_worktrees "$@")" || exit 1
+  section_items "$items" "No issues"
 }
 
 # Run the adapter checks of a project replica, and print the findings
@@ -104,8 +125,10 @@ report_checks() {
   local label="$3"
   local mode="$4"
   local checks
-  checks="$(with_indented_stderr call_with_lines endpoint_exec "$endpoint" checks "$(endpoint_root "$endpoint")" -- checkout_url_args "$definition")" \
-    || die "cannot check the checkouts of $label"
+  if ! checks="$(with_indented_stderr call_with_lines endpoint_exec "$endpoint" checks "$(endpoint_root "$endpoint")" -- checkout_url_args "$definition")"; then
+    check_failed "cannot check the checkouts of $label"
+    return
+  fi
   report_findings "$checks" "$label" "$mode"
 }
 
@@ -118,8 +141,11 @@ report_restore_checks() {
   local label="$4"
   local mode="$5"
   local checks
-  checks="$(with_indented_stderr call_with_lines endpoint_exec --stdin "$endpoint" check-restore "$(endpoint_root "$endpoint")" \
-    -- checkout_url_args "$definition" <"$manifests")" || die "cannot check the checkouts of $label"
+  if ! checks="$(with_indented_stderr call_with_lines endpoint_exec --stdin "$endpoint" check-restore "$(endpoint_root "$endpoint")" \
+    -- checkout_url_args "$definition" <"$manifests")"; then
+    check_failed "cannot check the checkouts of $label"
+    return
+  fi
   report_findings "$checks" "$label" "$mode"
 }
 
@@ -130,8 +156,10 @@ report_external_worktrees() {
   local label="$3"
   local mode="$4"
   ensure_work_dir
-  endpoint_worktrees "$endpoint" "$definition" >"$work_dir/external-worktrees" \
-    || die "cannot list the worktrees on $(endpoint_label "$endpoint")"
+  if ! endpoint_worktrees "$endpoint" "$definition" >"$work_dir/external-worktrees"; then
+    check_failed "cannot list the worktrees on $(endpoint_label "$endpoint")"
+    return
+  fi
   local checkout worktree location
   while IFS="$US" read -r -d "$RS" checkout worktree location; do
     [[ "$location" == outside ]] || continue
@@ -191,6 +219,7 @@ cmd_project_status() {
   fi
   require_project "$name"
   init_refusals
+  report_check_failures=true
   local label document definition files state endpoint
   label="$(current_side)"
   document="$(project_document "$name")"
@@ -243,6 +272,7 @@ cmd_project_status() {
   else
     section_items "Ready from $label"
   fi
+  exit_on_check_failures
 }
 
 # ---------------------------------------------------------------------------
@@ -368,10 +398,14 @@ cmd_project_merge() {
     open_project_endpoint "$name" right
   fi
 
+  [[ "$mode" == merge ]] || report_check_failures=true
+  local items
   section_header "Checkouts (left, $opt_left)"
-  section_items "$(report_checks "$left" "$definition" left report)" "No issues"
+  items="$(report_checks "$left" "$definition" left report)" || exit 1
+  section_items "$items" "No issues"
   section_header "Checkouts (right, $opt_right)"
-  section_items "$(report_checks "$right" "$definition" right report)" "No issues"
+  items="$(report_checks "$right" "$definition" right report)" || exit 1
+  section_items "$items" "No issues"
 
   local files_engine state_engine refused=false
   call_with_lines engine_run merge "$left" "$right" project "$files" -- checkout_vcs_args "$definition"
@@ -384,7 +418,10 @@ cmd_project_merge() {
   [[ "$engine_refused" == false ]] || refused=true
   engine_print_total "$files_engine" "$state_engine"
   [[ "$refused" == false ]] || die "the project $mode refuses"
-  [[ "$mode" == merge ]] || return 0
+  if [[ "$mode" != merge ]]; then
+    exit_on_check_failures
+    return 0
+  fi
 
   local side stored
   for side in "$opt_left" "$opt_right"; do
@@ -532,8 +569,10 @@ check_project_target() {
   [[ -n "$(project_volume_size "$name")" ]] || return 0
   open_stopped_project_endpoint "$name" target_endpoint
   section_header "Checkouts (target, $(current_side))"
-  section_items "$(report_restore_checks "$target_endpoint" "$source_definition" "$work_dir/manifests" target target
-    report_external_worktrees "$target_endpoint" "$target_definition" target target)" "No issues"
+  local items
+  items="$(report_restore_checks "$target_endpoint" "$source_definition" "$work_dir/manifests" target target
+    report_external_worktrees "$target_endpoint" "$target_definition" target target)" || exit 1
+  section_items "$items" "No issues"
 }
 
 # Make the project replica on the current side a copy of the source snapshot

@@ -697,7 +697,7 @@ dev project handoff --project grfn --from colima-k8s --to fortress-dev [--dry-ru
 - `Unmatched state files (no project state rules)`: the project state files that match no rule.
 - `Handoff`: `Ready from <side>`, or `Blocked from <side>` with each reason. A running container blocks a handoff.
 
-`status` exits with status 0 when it can report, also if a handoff is blocked.
+`status` exits with status 0 when it can report, also if a handoff is blocked. If the checks of the checkouts fail, e.g. because a fetch fails, the `Checkouts` section shows `Check failed` and the reason. `status` then prints the other sections, lists a `check-failed` refusal under `Handoff`, and exits with a non-zero status.
 
 The sync commands print the output of the VCS tools, such as fetch progress, inside the section that runs them. The scan of the files runs in the `Files` section, or in the `Untracked files` section of `status`. This output is indented by 4 spaces, and dimmed if the terminal supports it and `NO_COLOR` is not set.
 
@@ -747,7 +747,7 @@ Total:
   2 files to sync, 36.0 KB
 ```
 
-`merge` reconciles the project config, the untracked files and the project state of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
+`merge` reconciles the project config, the untracked files and the project state of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse. If the checks of the checkouts fail, `diff` shows `Check failed` in the `Checkouts` section, prints the plan, and exits with a non-zero status. `merge`, `handoff`, backups and `checkout sync` stop at a failed check.
 
 The keys of the project config are resolved first:
 

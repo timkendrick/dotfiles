@@ -156,3 +156,46 @@ test_report_engine_run_indents_the_scan_output() {
   assert_eq "Files:
     Scanning local:$PWD/left and local:$PWD/right" "$output"
 }
+
+# shellcheck disable=SC2329
+test_report_status_continues_after_a_failed_check() {
+  setup_project_status
+  project_document() { printf 'project:\n  checkouts: [{path: repo, vcs: git, url: u}]\nfiles: []\n'; }
+  local real_endpoint_exec
+  real_endpoint_exec="$(declare -f endpoint_exec)"
+  eval "real_${real_endpoint_exec}"
+  endpoint_exec() {
+    if [[ "$2" == checks ]]; then
+      echo "ssh: Could not resolve hostname" >&2
+      return 1
+    fi
+    real_endpoint_exec "$@"
+  }
+  write_file root/tmp/out.csv x
+  local output status=0
+  output="$(cmd_project_status demo 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_contains "$output" "Checkouts:
+    ssh: Could not resolve hostname
+  Check failed: cannot check the checkouts of ctx/ns
+Untracked files (no project sync rules):"
+  assert_not_contains "$output" "No issues"
+  assert_contains "$output" "tmp/out.csv"
+  assert_contains "$output" "Handoff:
+  Blocked from ctx/ns
+    check-failed         cannot check the checkouts of ctx/ns
+[dev] Error: the checkout checks failed"
+}
+
+# shellcheck disable=SC2034,SC2329
+test_report_failed_check_stops_other_commands() {
+  work_dir=""
+  opt_allow=""
+  init_refusals
+  endpoint_exec() { return 1; }
+  local output status=0
+  output="$(report_checks_section Checkouts "$(local_endpoint "$PWD")" '{"checkouts": []}' source source 2>&1; echo after)" || status=$?
+  assert_eq 1 "$status"
+  assert_eq "Checkouts:
+[dev] Error: cannot check the checkouts of source" "$output"
+}
