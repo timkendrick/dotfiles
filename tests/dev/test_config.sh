@@ -10,7 +10,12 @@ test_config_project_definition_errors() {
   assert_contains "$errors" "checkouts[1].vcs: expected one of: git, jj"
   assert_contains "$errors" "checkouts: nested paths: a and a/b"
   assert_eq "" "$(project_definition_errors "")"
-  assert_eq "" "$(project_definition_errors $'env:\n  A: "1"\nsecrets: [s]\nhooks:\n  sync: x\ncheckouts:\n  - {path: a, vcs: jj, url: u, hooks: {sync: y}}\n')"
+  assert_eq "" "$(project_definition_errors $'env:\n  A: "1"\nsecrets: [s]\nhooks:\n  sync: x\n  startup: s\n  shutdown: t\ncheckouts:\n  - {path: a, vcs: jj, url: u, hooks: {sync: y}}\n')"
+  errors="$(project_definition_errors $'hooks:\n  startup: [x]\n  stop: x\ncheckouts:\n  - {path: a, vcs: jj, url: u, hooks: {startup: y, sync: 1}}\n')"
+  assert_contains "$errors" "hooks.startup: expected a string"
+  assert_contains "$errors" "hooks: unknown field: stop"
+  assert_contains "$errors" "checkouts[0].hooks: unknown field: startup"
+  assert_contains "$errors" "checkouts[0].hooks.sync: expected a string"
   assert_contains "$(project_definition_errors 'a: [')" "invalid YAML"
 }
 

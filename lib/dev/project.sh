@@ -314,11 +314,12 @@ project_definition_errors() {
   adapters="$(executable_names "$ADAPTERS_PATH" | lines_to_json)"
   jq --raw-output --argjson adapters "$adapters" \
     '
-    def check_hooks(where):
+    def check_hooks(where; $names):
       if type != "object" then ["\(where): expected a mapping"]
       else
-        [keys[] | select(. != "sync") | "\(where): unknown field: \(.)"]
-        + (if has("sync") and (.sync | type) != "string" then ["\(where).sync: expected a string"] else [] end)
+        . as $hooks
+        | [keys[] | select(IN($names[]) | not) | "\(where): unknown field: \(.)"]
+        + [$names[] | select(. as $name | $hooks | has($name) and (.[$name] | type) != "string") | "\(where).\(.): expected a string"]
       end;
     def check_path(where):
       if type != "string" then ["\(where): expected a string"]
@@ -344,7 +345,7 @@ project_definition_errors() {
               | "secrets[\(.key)]: expected a Secret name"]
           end
         else [] end)
-      + (if has("hooks") then .hooks | check_hooks("hooks") else [] end)
+      + (if has("hooks") then .hooks | check_hooks("hooks"; ["sync", "startup", "shutdown"]) else [] end)
       + (if has("checkouts") then
           if (.checkouts | type) != "array" then ["checkouts: expected a list"]
           else
@@ -359,7 +360,7 @@ project_definition_errors() {
                      then ["\($where).vcs: expected one of: \($adapters | join(", "))"] else [] end)
                   + (if ($checkout | has("url")) and (($checkout.url | type) != "string" or $checkout.url == "")
                      then ["\($where).url: expected a non-empty string"] else [] end)
-                  + (if $checkout | has("hooks") then $checkout.hooks | check_hooks("\($where).hooks") else [] end)
+                  + (if $checkout | has("hooks") then $checkout.hooks | check_hooks("\($where).hooks"; ["sync"]) else [] end)
                   + (if ($checkout | has("options")) and ($checkout.options | type) != "object"
                      then ["\($where).options: expected a mapping"] else [] end)
                 end
