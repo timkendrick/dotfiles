@@ -37,8 +37,8 @@ Image commands:
 
 Namespace commands:
   namespace setup [options]  Create the namespace (if needed), store its settings and start the registry
-                             (except with engine host). Run it again to change the engine. The node and the registry port are fixed
-                             after the first setup.
+                             (except with engine host). Run it again to change the engine. The node and
+                             the registry port are fixed after the first setup.
       --engine <engine>        Container engine sidecar of the project containers. Required for the
                                first setup.
                                  buildkit: BuildKit builds images. No Docker daemon runs.
