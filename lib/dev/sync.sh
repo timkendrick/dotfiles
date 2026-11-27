@@ -210,6 +210,25 @@ lost_file_rows() {
   '
 }
 
+# Print the state of the startup hook of a running project container: None, Running, OK or Failed
+startup_hook_report() {
+  local name="$1"
+  local definition="$2"
+  local status
+  status="$(startup_hook_status "$name")"
+  case "$status" in
+    "")
+      if [[ -n "$(jq --raw-output '.hooks.startup // empty' <<<"$definition")" ]]; then
+        echo Running
+      else
+        echo None
+      fi
+      ;;
+    0) echo OK ;;
+    *) echo "Failed (exit $status): run \"dev project logs --project $name\"" ;;
+  esac
+}
+
 cmd_project_status() {
   local name="$1"
   if [[ -n "$opt_side" ]]; then
@@ -229,6 +248,7 @@ cmd_project_status() {
   local lost_files=""
   if project_running "$name"; then
     print_section State Running
+    print_section "Startup hook" "$(startup_hook_report "$name" "$definition")"
     lost_files="$(lost_file_rows "$name")"
     add_refusal running "the container is running: run \"dev project stop --project $name\"" not-allowable
   else

@@ -295,6 +295,7 @@ positionals=()
 given_options=()
 forward_pid=""
 forward_port=""
+log_follower_pid=""
 
 # Options that each command accepts, in addition to the global options
 command_options() {

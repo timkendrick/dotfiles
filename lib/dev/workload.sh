@@ -334,13 +334,21 @@ deployment_change_restarts() {
 
 # Regenerate the Deployment of a project if it exists, with its current number of replicas
 # A running container restarts with the new config. A stopped container stays stopped.
+# A replaced container runs its shutdown hook, and the new container runs its startup hook.
 regenerate_project_deployment() {
   local name="$1"
   local replicas
   replicas="$(project_replicas "$name")"
   [[ -n "$replicas" ]] || return 0
   log "Updating the Deployment of project $name"
-  apply_project_deployment "$name" "$replicas"
+  if ! deployment_change_restarts "$name" "$(project_definition "$name")" "$(project_state_names "$name")"; then
+    apply_project_deployment "$name" "$replicas"
+    return
+  fi
+  log "Restarting the project container of $name"
+  with_shutdown_hook_output "$name" apply_project_deployment "$name" "$replicas"
+  wait_for_project_container "$name"
+  report_startup_hook "$name"
 }
 
 # Print the names of the projects that have a Deployment, one per line
@@ -371,6 +379,77 @@ wait_for_project_container() {
   log "Waiting for the project container of $name"
   wait_unless_image_missing "$PROJECT_LABEL=$name,app.kubernetes.io/component=workspace" \
     kube rollout status "deployment/$(project_resource "$name")" --timeout=10m >&2
+}
+
+# Print the name of the running project container pod of a project that has a shutdown hook, or nothing
+shutdown_hook_pod() {
+  local name="$1"
+  kube get pods --selector "$PROJECT_LABEL=$name,app.kubernetes.io/component=workspace" --output json 2>/dev/null \
+    | jq --raw-output '
+      [.items[]
+        | select(.metadata.deletionTimestamp == null)
+        | select(any(.spec.containers[]; .name == "dev" and .lifecycle.preStop != null))
+        | .metadata.name] | first // empty
+    '
+}
+
+# Run a command that stops or replaces the project container, and print the output of the shutdown
+# hook of the old container until the cluster deletes its pod
+# The preStop hook writes its output to the container log.
+# Usage: with_shutdown_hook_output <name> <command> [<argument>...]
+with_shutdown_hook_output() {
+  local name="$1"
+  shift
+  local pod
+  pod="$(shutdown_hook_pod "$name")"
+  if [[ -z "$pod" ]]; then
+    "$@"
+    return
+  fi
+  # The clock of the container avoids a skew between the local clock and the clock of the node
+  local since range=(--tail=0)
+  since="$(kube exec "$pod" --container dev -- date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || since=""
+  [[ -z "$since" ]] || range=("--since-time=$since")
+  log "Running the shutdown hook of $name"
+  (kube logs --follow "${range[@]}" "$pod" --container dev 2>/dev/null | indent_tool_output >&2) &
+  log_follower_pid=$!
+  add_cleanup stop_log_follower
+  "$@"
+  kube wait --for=delete "pod/$pod" --timeout=5m >/dev/null 2>&1 || true
+  stop_log_follower
+}
+
+# Stop the process that with_shutdown_hook_output starts to follow a container log
+# The log stream ends when the container stops, so the process usually exits by itself.
+stop_log_follower() {
+  [[ -n "$log_follower_pid" ]] || return 0
+  local attempt
+  for ((attempt = 0; attempt < 10; attempt++)); do
+    kill -0 "$log_follower_pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  pkill -P "$log_follower_pid" 2>/dev/null || true
+  kill "$log_follower_pid" 2>/dev/null || true
+  wait "$log_follower_pid" 2>/dev/null || true
+  log_follower_pid=""
+}
+
+# Log a warning if the startup hook of the running project container failed
+# The startup hook records its exit status in a file. Without a startup hook, the file does not exist.
+report_startup_hook() {
+  local name="$1"
+  local status
+  status="$(startup_hook_status "$name")"
+  [[ -n "$status" && "$status" != 0 ]] || return 0
+  warn "the startup hook of $name failed with exit status $status. Print its output with:"
+  log "  dev project logs --project $name$(global_options_hint)"
+}
+
+# Print the exit status of the startup hook of the running project container, or nothing if it has
+# no startup hook or the hook still runs
+startup_hook_status() {
+  kube exec "deployment/$(project_resource "$1")" --container dev -- \
+    cat "$STARTUP_HOOK_STATUS_FILE" 2>/dev/null || true
 }
 
 # Print the reasons why containers of pods wait, one per line

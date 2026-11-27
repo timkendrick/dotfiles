@@ -814,10 +814,16 @@ cmd_project_start() {
   if ! uses_node_image_store && ! registry_tags | grep -qxF "$tag"; then
     die "the registry does not contain dev:$tag (the registry loses its images when it restarts): run \"dev image build\""
   fi
-  apply_project_deployment "$name" 1
+  if deployment_change_restarts "$name" "$(document_definition "$document")" "$(document_state_names "$document")"; then
+    log "Restarting the project container of $name to apply the changed settings"
+    with_shutdown_hook_output "$name" apply_project_deployment "$name" 1
+  else
+    apply_project_deployment "$name" 1
+  fi
   apply_project_ssh_service "$name"
   wait_for_project_container "$name"
   register_ssh_host "$name"
+  report_startup_hook "$name"
   log_project_startup "$name"
 }
 
@@ -842,7 +848,7 @@ stop_project_container() {
   local name="$1"
   [[ -n "$(project_replicas "$name")" ]] || return 0
   log "Stopping the project container of $name"
-  kube scale deployment "$(project_resource "$name")" --replicas=0 >/dev/null
+  with_shutdown_hook_output "$name" kube scale deployment "$(project_resource "$name")" --replicas=0 >/dev/null
   kube wait --for=delete pod --selector "$PROJECT_LABEL=$name,app.kubernetes.io/component=workspace" --timeout=5m >/dev/null 2>&1 || true
 }
 
@@ -862,10 +868,17 @@ cmd_project_restart() {
   require_project "$name"
   project_running "$name" || die "the project container of $name is not running: run \"dev project start --project $name\""
   log "Restarting the project container of $name"
+  with_shutdown_hook_output "$name" replace_project_container "$name"
+  wait_for_project_container "$name"
+  report_startup_hook "$name"
+  log_project_startup "$name"
+}
+
+# Apply the Deployment of a project, and replace its container
+replace_project_container() {
+  local name="$1"
   apply_project_deployment "$name" 1
   kube rollout restart "deployment/$(project_resource "$name")" >/dev/null
-  wait_for_project_container "$name"
-  log_project_startup "$name"
 }
 
 require_running_project() {

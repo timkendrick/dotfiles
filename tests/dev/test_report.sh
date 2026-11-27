@@ -50,12 +50,14 @@ setup_project_status() {
   opt_allow=""
   opt_side=""
   stub_running=false
+  stub_startup_status=""
   mkdir -p root
   require_setup() { :; }
   require_project() { :; }
   project_document() { printf 'project:\n  checkouts: []\nfiles:\n  - pattern: notes/**\n    strategy: left\n'; }
   project_running() { [[ "$stub_running" == true ]]; }
   lost_file_rows() { echo ".local/state/lesshst"; }
+  startup_hook_status() { printf '%s' "$stub_startup_status"; }
   user_home() { echo /home/tk; }
   current_side() { echo ctx/ns; }
   open_project_endpoint() { printf -v "$2" '%s' "$(local_endpoint "$PWD/root")"; }
@@ -123,6 +125,8 @@ test_report_status_blocked() {
   output="$(cmd_project_status demo 2>&1)"
   assert_eq "State:
   Running
+Startup hook:
+  None
 Ephemeral files (relative to /home/tk):
   .local/state/lesshst
 Checkouts:
@@ -134,6 +138,22 @@ Unmatched state files (no project state rules):
 Handoff:
   Blocked from ctx/ns
     running              the container is running: run \"dev project stop --project demo\"" "$output"
+}
+
+# shellcheck disable=SC2034,SC2329
+test_report_status_startup_hook() {
+  setup_project_status
+  stub_running=true
+  stub_startup_status=3
+  assert_contains "$(cmd_project_status demo 2>&1)" "Startup hook:
+  Failed (exit 3): run \"dev project logs --project demo\""
+  stub_startup_status=0
+  assert_contains "$(cmd_project_status demo 2>&1)" "Startup hook:
+  OK"
+  stub_startup_status=""
+  project_document() { printf 'project:\n  hooks: {startup: x}\nfiles: []\n'; }
+  assert_contains "$(cmd_project_status demo 2>&1)" "Startup hook:
+  Running"
 }
 
 # shellcheck disable=SC2329

@@ -284,3 +284,43 @@ test_workload_without_lifecycle_hooks() {
   assert_eq null "$(jq '.spec.containers[0].lifecycle' <<<"$spec")"
   assert_eq 60 "$(jq '.spec.terminationGracePeriodSeconds' <<<"$spec")"
 }
+
+# Stub the kube calls of with_shutdown_hook_output for a pod with or without a preStop hook
+# Usage: stub_shutdown_kube <has-pre-stop>
+# shellcheck disable=SC2034,SC2329
+stub_shutdown_kube() {
+  stub_pre_stop="$1"
+  log_follower_pid=""
+  cleanup_commands=()
+  kube() {
+    echo "kube $*" >>calls
+    case "$1" in
+      get)
+        if [[ "$stub_pre_stop" == true ]]; then
+          echo '{"items": [{"metadata": {"name": "p1"}, "spec": {"containers": [{"name": "dev", "lifecycle": {"preStop": {}}}]}}]}'
+        else
+          echo '{"items": [{"metadata": {"name": "p1"}, "spec": {"containers": [{"name": "dev"}]}}]}'
+        fi
+        ;;
+      exec) echo 2025-01-01T00:00:00Z ;;
+      logs) echo "[hook] Running the shutdown hook: x" ;;
+    esac
+  }
+}
+
+test_workload_shutdown_hook_output() {
+  stub_shutdown_kube true
+  local output
+  output="$(NO_COLOR=1 with_shutdown_hook_output grfn echo stopped 2>&1)"
+  assert_contains "$output" "[dev] Running the shutdown hook of grfn"
+  assert_contains "$output" "    [hook] Running the shutdown hook: x"
+  assert_contains "$output" "stopped"
+  assert_contains "$(cat calls)" "kube logs --follow --since-time=2025-01-01T00:00:00Z p1 --container dev"
+  assert_contains "$(cat calls)" "kube wait --for=delete pod/p1"
+}
+
+test_workload_shutdown_hook_output_without_hook() {
+  stub_shutdown_kube false
+  assert_eq stopped "$(with_shutdown_hook_output grfn echo stopped 2>&1)"
+  assert_not_contains "$(cat calls)" "kube logs"
+}

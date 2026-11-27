@@ -323,7 +323,15 @@ cmd_project_hook() {
   local hook="$1"
   local name="$2"
   shift 2
-  [[ "$hook" == sync ]] || die "unknown hook: $hook (expected sync)"
+  case "$hook" in
+    sync) ;;
+    startup|shutdown)
+      [[ $# -eq 0 ]] || die "the $hook hook does not accept --worktree"
+      run_lifecycle_hook "$name" "$hook"
+      return
+      ;;
+    *) die "unknown hook: $hook (expected sync, startup or shutdown)" ;;
+  esac
   require_project "$name"
   local definition endpoint
   definition="$(project_definition "$name")"
@@ -348,4 +356,19 @@ cmd_project_hook() {
     printf '%s' "$RS" >"$work_dir/changed"
   fi
   run_sync_hooks "$endpoint" "$name" "$definition" manual "$work_dir/changed"
+}
+
+# Run the startup or shutdown hook of a project in its running container
+# Usage: run_lifecycle_hook <project> <startup|shutdown>
+run_lifecycle_hook() {
+  local name="$1"
+  local hook="$2"
+  require_project "$name"
+  if [[ -z "$(jq --raw-output --arg hook "$hook" '.hooks[$hook] // empty' <<<"$(project_definition "$name")")" ]]; then
+    log "Project $name has no $hook hook"
+    return
+  fi
+  require_running_project "$name"
+  kube exec "deployment/$(project_resource "$name")" --container dev -- \
+    "$IMAGE_DOTFILES_PATH/container/hook" "$hook" manual || die "the $hook hook failed"
 }
