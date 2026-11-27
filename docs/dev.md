@@ -32,9 +32,9 @@ dev project create --project grfn --storage 50Gi
 dev project start --project grfn
 ```
 
-`dev namespace setup` stores the namespace settings and starts the registry. The other commands refuse to run until the setup is done. `--node` is required only when the cluster has more than one node. All the pods run on this node. See [Namespace setup](#namespace-setup).
+`dev namespace setup` stores the namespace settings and starts the registry, except with the `host` engine. The other commands refuse to run until the setup is done. `--node` is required only when the cluster has more than one node. All the pods run on this node. See [Namespace setup](#namespace-setup).
 
-`dev image build` removes the BuildKit builder pod after the build. Use `--retain-builder` to keep it for debugging.
+`dev image build` builds the image in a BuildKit builder pod and pushes it to the registry. It removes the builder pod after the build. Use `--retain-builder` to keep it for debugging. With the `host` engine, the Docker daemon of the node builds the image, without a builder pod. See [The `host` engine](#the-host-engine).
 
 Open a shell in the project root:
 
@@ -808,7 +808,7 @@ The backup file is a gzip tarball with a `manifest.json` that names the format v
 Run `dev namespace setup` once for each namespace before the other commands:
 
 ```bash
-dev namespace setup --engine buildkit|docker [--node <node>] [--registry-port <port>]
+dev namespace setup --engine buildkit|docker|host [--node <node>] [--registry-port <port>]
 ```
 
 The setup does these steps:
@@ -900,10 +900,12 @@ Print the sidecar logs with `dev project logs --project <name> --container build
 
 ```bash
 dev namespace setup     # store the settings and start the registry
-dev namespace status    # settings, projects, state volume and registry tags
+dev namespace status    # settings, projects, state volume and dev image tags
 dev namespace reset     # delete all projects, the state volume, and the env and plugin secrets
 dev namespace destroy   # also delete the registry and the settings
 ```
+
+With the `host` engine, the namespace has no registry. `dev namespace status` lists the dev image tags on the node, and `dev namespace destroy` removes the dev images of the namespace from the node.
 
 Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry and the settings. `dev namespace destroy` deletes only the registry that `dev` created. Both commands delete the SSH keys of the projects together with the projects.
 
@@ -932,6 +934,8 @@ The registry keeps its images in temporary storage. A registry restart loses the
 
 ### Prune old dev images
 
+With the `host` engine, a prune removes the older dev images of the namespace from the node instead. See [The `host` engine](#the-host-engine).
+
 Each `dev image build` pushes a new tag of the dev image. The registry keeps the older tags until it restarts, and they use space on the node disk. A prune removes them:
 
 ```bash
@@ -954,7 +958,7 @@ The garbage collection applies to all repositories in the registry. It deletes u
 
 Do not prune while an image push to the registry runs, for example a `docker buildx build --push` in a project container. The garbage collection can delete the layers of an image that is not complete, and the image is then damaged.
 
-A prune does not remove images from the node. The kubelet deletes unused images from the node when the node disk is almost full.
+A prune does not remove images that the node pulled from the registry. The kubelet deletes unused images from the node when the node disk is almost full.
 
 The registry configuration has no layer metadata cache. The cache keeps deleted layers in memory, and a later push then skips the upload of those layers.
 
@@ -968,6 +972,8 @@ The image declares Dev Container metadata, so a project can use it as a base ima
   "image": "localhost:5000/dev:<tag>"
 }
 ```
+
+With the `host` engine, the image is `dev-<namespace>:<tag>` in the Docker daemon of the node.
 
 When a Dev Container starts, it registers the dotfiles configuration in the home directory. It does not start the SSH server.
 

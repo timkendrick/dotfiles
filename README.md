@@ -139,7 +139,7 @@ Restart the dev container of a project (e.g. to apply changed install plugins):
 dev project restart --project <name>
 ```
 
-Remove older dev images from the registry (or run `dev image build --prune`):
+Remove older dev images from the registry, or from the node with the `host` engine (or run `dev image build --prune`):
 
 ```bash
 dev image prune
