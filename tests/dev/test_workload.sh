@@ -82,6 +82,7 @@ test_workload_engine_buildkit() {
   assert_contains "$parts" "DEV_BUILDKIT_ADDR BUILDX_BUILDER"
   assert_not_contains "$parts" docker
   assert_not_contains "$parts" DOCKER
+  assert_not_contains "$parts" DEV_NODE_IP
   local config
   config="$(jq --raw-output '.spec.containers[] | select(.name == "buildkitd") | .env[] | select(.name == "BUILDKITD_CONFIG") | .value' <<<"$spec")"
   assert_eq "$(buildkitd_config)" "$config"
@@ -99,6 +100,8 @@ test_workload_engine_docker() {
   assert_contains "$parts" "DOCKER_HOST"
   assert_not_contains "$parts" buildkit
   assert_not_contains "$parts" BUILDX
+  assert_not_contains "$parts" docker-proxy
+  assert_not_contains "$parts" DEV_NODE_IP
   local dockerd
   dockerd="$(jq --compact-output '.spec.containers[] | select(.name == "dockerd")' <<<"$spec")"
   assert_eq "/Users/tk/projects/grfn" "$(jq --raw-output '.env[] | select(.name == "DEV_PROJECT_ROOT") | .value' <<<"$dockerd")"
@@ -106,9 +109,39 @@ test_workload_engine_docker() {
   assert_eq "/Users/tk/projects/grfn" "$(jq --raw-output '.volumeMounts[] | select(.name == "project") | .mountPath' <<<"$dockerd")"
 }
 
+test_workload_engine_host() {
+  stub_pod_spec_inputs '{}' host
+  local spec parts
+  spec="$(project_pod_spec grfn workspace)"
+  parts="$(pod_spec_parts <<<"$spec")"
+  assert_contains "$parts" "containers: dev docker-proxy"$'\n'
+  assert_contains "$parts" "docker-socket"
+  assert_contains "$parts" "node-docker-socket"
+  assert_contains "$parts" "DOCKER_HOST"
+  assert_contains "$parts" "DEV_NODE_IP"
+  assert_contains "$parts" "DEV_POD_UID"
+  assert_not_contains "$parts" buildkit
+  assert_not_contains "$parts" BUILDX
+  assert_not_contains "$parts" dockerd
+  assert_not_contains "$parts" docker-state
+  local proxy
+  proxy="$(jq --compact-output '.spec.containers[] | select(.name == "docker-proxy")' <<<"$spec")"
+  assert_eq "/Users/tk/projects/grfn" "$(jq --raw-output '.env[] | select(.name == "DEV_PROJECT_ROOT") | .value' <<<"$proxy")"
+  assert_eq true "$(jq --raw-output '.volumeMounts[] | select(.name == "project") | .readOnly' <<<"$proxy")"
+  assert_eq /var/run/docker.sock "$(jq --raw-output '.spec.volumes[] | select(.name == "node-docker-socket") | .hostPath.path' <<<"$spec")"
+}
+
+test_workload_container_engine_env() {
+  local engine
+  for engine in buildkit docker host; do
+    stub_pod_spec_inputs '{}' "$engine"
+    assert_eq "$engine" "$(project_pod_spec grfn workspace | jq --raw-output '.spec.containers[0].env[] | select(.name == "DEV_CONTAINER_ENGINE") | .value')"
+  done
+}
+
 test_workload_helper_has_no_engine() {
   local engine parts
-  for engine in buildkit docker; do
+  for engine in buildkit docker host; do
     stub_pod_spec_inputs '{}' "$engine"
     parts="$(project_pod_spec grfn helper | pod_spec_parts)"
     assert_contains "$parts" "containers: dev"$'\n'
@@ -116,6 +149,9 @@ test_workload_helper_has_no_engine() {
     assert_not_contains "$parts" BUILDX
     assert_not_contains "$parts" docker
     assert_not_contains "$parts" DOCKER
+    assert_not_contains "$parts" DEV_NODE_IP
+    assert_not_contains "$parts" DEV_POD_UID
+    assert_not_contains "$parts" DEV_CONTAINER_ENGINE
     assert_not_contains "$parts" cache
   done
 }

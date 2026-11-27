@@ -9,6 +9,7 @@ stub_namespace_setup() {
   settings_json="$1"
   stub_clashes=""
   stub_running=""
+  stub_runtime="docker://28.3.3"
   opt_engine=""
   opt_node=""
   opt_registry_port=""
@@ -17,7 +18,12 @@ stub_namespace_setup() {
   namespace_from_option=false
   namespace=ns
   kube_args=()
-  kubectl() { echo node/only-node; }
+  kubectl() {
+    case "$*" in
+      *containerRuntimeVersion*) echo "$stub_runtime" ;;
+      *) echo node/only-node ;;
+    esac
+  }
   resolve_context() { echo ctx; }
   resource_exists() { [[ " $stub_clashes " == *" $1 "* ]]; }
   is_dev_resource() { return 1; }
@@ -93,6 +99,17 @@ test_namespace_setup_name_clashes() {
   assert_eq 1 "$status"
   assert_contains "$output" "deployment/registry"
   [[ ! -e saved-settings.json ]] || fail "the setup saved the settings"
+}
+
+test_namespace_setup_host_requires_docker_runtime() {
+  stub_namespace_setup '{}'
+  opt_engine=host
+  stub_runtime="containerd://2.1.4"
+  assert_status 1 cmd_namespace_setup
+  [[ ! -e saved-settings.json ]] || fail "the setup saved the settings"
+  stub_runtime="docker://28.3.3"
+  cmd_namespace_setup 2>/dev/null
+  assert_eq host "$(saved_setting engine)"
 }
 
 test_namespace_require_setup() {

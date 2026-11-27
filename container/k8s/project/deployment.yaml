@@ -41,16 +41,27 @@ spec:
         - name: dev
           image: dev
           env:
+            - name: DEV_CONTAINER_ENGINE
             - name: DEV_BUILDKIT_ADDR
               value: tcp://127.0.0.1:1234
             - name: BUILDX_BUILDER
               value: dev
             - name: DOCKER_HOST
               value: unix:///run/dev-docker/docker.sock
+            - name: DEV_NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: DEV_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: DOTFILES_ENV_MOUNT_DIR
               value: /run/secrets/env
             - name: DOTFILES_PLUGIN_MOUNT_DIR
               value: /run/secrets/plugins
+            - name: DEV_STARTUP_ENV_DIR
+              value: /tmp/dev-startup-env
           ports:
             - name: ssh
               containerPort: 2222
@@ -117,6 +128,29 @@ spec:
               mountPath: /run/dev-docker
             - name: docker-state
               mountPath: /var/lib/docker
+        # Engine "host": the Docker daemon of the node, which runs the pods of the node
+        # The relayed socket belongs to the group of the image user, like the socket of engine "docker".
+        - name: docker-proxy
+          image: alpine/socat:1.8.1.3
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              # The image user owns the project root
+              group="$(stat -c %g "$DEV_PROJECT_ROOT")"
+              exec socat \
+                "UNIX-LISTEN:/run/dev-docker/docker.sock,fork,unlink-early,group=$group,mode=660" \
+                UNIX-CONNECT:/run/node-docker/docker.sock
+          env:
+            - name: DEV_PROJECT_ROOT
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: docker-socket
+              mountPath: /run/dev-docker
+            - name: node-docker-socket
+              mountPath: /run/node-docker/docker.sock
       volumes:
         # Caches live on volumes that the cluster creates and deletes together with the pod
         - name: cache
@@ -139,6 +173,10 @@ spec:
                     storage: 100Gi
         - name: docker-socket
           emptyDir: {}
+        - name: node-docker-socket
+          hostPath:
+            path: /var/run/docker.sock
+            type: Socket
         - name: docker-state
           ephemeral:
             volumeClaimTemplate:

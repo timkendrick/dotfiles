@@ -13,6 +13,7 @@ SSH_IDENTITY_CONFIG="$HOME/.ssh/config.d/00-dev-ssh-identity.conf"
 # Written after the setup. Files in the home directory that are newer than the marker are lost on restart.
 SETUP_MARKER="/tmp/dev-setup-complete"
 BUILDX_BUILDER_NAME="${BUILDX_BUILDER:-dev}"
+DOCKER_WAIT_SECONDS=60
 
 # Environment variables that sshd sets for each session itself, or that describe this process
 SSHD_EXCLUDED_ENV_NAMES=(HOME LOGNAME OLDPWD PWD SHELL SHLVL TERM USER _)
@@ -29,6 +30,9 @@ Start the dev container:
   - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
   - Register the SSH key in $SSH_IDENTITY_SOURCE (if present) for outbound SSH connections
   - Write the marker file $SETUP_MARKER
+  - With DEV_CONTAINER_ENGINE=host, set DEV_PROJECT_NODE_PATH to the directory of the node that holds
+    the project root, as the Docker daemon of the node reports it. Shells load it from a file in
+    DEV_STARTUP_ENV_DIR.
   - Run an SSH server in the foreground on port $SSHD_PORT (DEV_SSHD_PORT)
 
 The SSH server keeps its host key in $SSHD_STATE_DIR, and its config in $SSHD_RUN_DIR.
@@ -86,6 +90,42 @@ print_sshd_setenv_line() {
     line+=" \"$name=$value\""
   done < <(env -0)
   echo "$line"
+}
+
+# Export the directory of the node that the Docker daemon of the node mounts at the project root
+# Bind mounts of the daemon resolve paths on the node, so they need this directory instead of the
+# project root. The daemon finds the dev container of this pod by the labels that the kubelet sets.
+export_project_node_path() {
+  [[ "${DEV_CONTAINER_ENGINE:-}" == host ]] || return 0
+  local attempt
+  for ((attempt = 0; attempt < DOCKER_WAIT_SECONDS; attempt++)); do
+    docker version >/dev/null 2>&1 && break
+    sleep 1
+  done
+  local container path
+  container="$(docker ps --quiet \
+    --filter "label=io.kubernetes.pod.uid=${DEV_POD_UID:-}" \
+    --filter label=io.kubernetes.container.name=dev 2>/dev/null)" || container=""
+  if [[ -n "$container" ]]; then
+    path="$(docker inspect --format $'{{range .Mounts}}{{.Destination}}\t{{.Source}}\n{{end}}' "$container" \
+      | awk -F '\t' -v root="${DEV_PROJECT_ROOT:-}" '$1 == root { print $2 }')"
+  fi
+  if [[ -z "${path:-}" ]]; then
+    log "Warning: the Docker daemon of the node did not report the directory of the project root"
+    return
+  fi
+  log "Bind mounts with the Docker daemon of the node: use DEV_PROJECT_NODE_PATH=$path"
+  export_startup_env DEV_PROJECT_NODE_PATH "$path"
+}
+
+# Export an environment variable, and write it to DEV_STARTUP_ENV_DIR for shells that do not inherit it
+export_startup_env() {
+  local name="$1"
+  local value="$2"
+  export "$name=$value"
+  [[ -n "${DEV_STARTUP_ENV_DIR:-}" ]] || return 0
+  mkdir -p "$DEV_STARTUP_ENV_DIR"
+  printf '%s' "$value" >"$DEV_STARTUP_ENV_DIR/$name"
 }
 
 # Copy the outbound SSH key to a private file, and add it as an IdentityFile for all hosts
@@ -157,6 +197,7 @@ if [[ "$setup_only" == true ]]; then
   exit 0
 fi
 
+export_project_node_path
 configure_sshd
 log "Starting SSH server on port $SSHD_PORT"
 exec /usr/sbin/sshd -D -e -f "$SSHD_RUN_DIR/sshd_config"

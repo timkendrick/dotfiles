@@ -40,6 +40,11 @@ Namespace commands:
                                  buildkit: BuildKit builds images. No Docker daemon runs.
                                  docker: a Docker daemon builds and runs images. Code in the project
                                    container gets root access to the node.
+                                 host: the Docker daemon of the node builds and runs images, which
+                                   the node's pods can use without the registry. The node must run
+                                   Docker. Bind mounts resolve paths on the node: mount project
+                                   files from \$DEV_PROJECT_NODE_PATH. Code in the project
+                                   container gets root access to the node.
       --node <name>            Node to run all pods on. Required unless the cluster has one node.
       --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
   namespace status           Show the settings, the projects, the state volume and the registry tags
@@ -118,8 +123,8 @@ Project commands:
   project port-forward --project <name> [--address <addr>] <[local:]remote>...
                              Forward local ports to the project container until interrupted
   project logs --project <name> [--container <name>] [--follow]
-                             Print the logs of a container: dev (default), buildkitd, dockerd or
-                             prepare-volumes
+                             Print the logs of a container: dev (default), buildkitd, dockerd,
+                             docker-proxy or prepare-volumes
   project proxy --project <name>
                              Connect stdin and stdout to the SSH server (used as an SSH ProxyCommand)
   project env <subcommand> --project <name>
@@ -424,12 +429,12 @@ for option in ${given_options[@]+"${given_options[@]}"}; do
   esac
 done
 case "$opt_container" in
-  dev|buildkitd|dockerd|prepare-volumes) ;;
+  dev|buildkitd|dockerd|docker-proxy|prepare-volumes) ;;
   *) die "unknown container: $opt_container" ;;
 esac
 case "$opt_engine" in
-  ""|buildkit|docker) ;;
-  *) die "unknown engine: $opt_engine (expected buildkit or docker)" ;;
+  ""|buildkit|docker|host) ;;
+  *) die "unknown engine: $opt_engine (expected buildkit, docker or host)" ;;
 esac
 
 kube_args=()

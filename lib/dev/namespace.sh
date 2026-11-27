@@ -37,7 +37,12 @@ cmd_namespace_setup() {
   [[ -n "$port" ]] || port="${opt_registry_port:-$DEFAULT_REGISTRY_PORT}"
   [[ "$port" =~ ^[0-9]+$ ]] || die "invalid registry port: $port"
   engine="${opt_engine:-$previous_engine}"
-  [[ -n "$engine" ]] || die "the first setup of namespace $namespace requires --engine buildkit|docker"
+  [[ -n "$engine" ]] || die "the first setup of namespace $namespace requires --engine buildkit|docker|host"
+  if [[ "$engine" == host ]]; then
+    local runtime
+    runtime="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get node "$node" --output 'jsonpath={.status.nodeInfo.containerRuntimeVersion}')"
+    [[ "$runtime" == docker://* ]] || die "the host engine needs a node that runs Docker, but node $node runs ${runtime:-an unknown runtime}"
+  fi
   username="$(setting username)"
   [[ -n "$username" ]] || username="$(dns_label "$(whoami)")"
 

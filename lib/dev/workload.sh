@@ -98,7 +98,7 @@ project_pod_spec() {
     done
     engine="$(setting engine)"
     case "$engine" in
-      buildkit|docker) ;;
+      buildkit|docker|host) ;;
       *) die "namespace $namespace has an unknown engine: '$engine'" ;;
     esac
   fi
@@ -129,22 +129,33 @@ project_pod_spec() {
     def expand_placeholders: split("${PROJECT_DIR}") | join($root) | split("${PROJECT_NAME}") | join($name);
     def engine_parts: {
       buildkit: {containers: ["buildkitd"], volumes: ["buildkit-state"], env: ["DEV_BUILDKIT_ADDR", "BUILDX_BUILDER"]},
-      docker: {containers: ["dockerd"], volumes: ["docker-socket", "docker-state"], env: ["DOCKER_HOST"]}
+      docker: {containers: ["dockerd"], volumes: ["docker-socket", "docker-state"], env: ["DOCKER_HOST"]},
+      host: {
+        containers: ["docker-proxy"],
+        volumes: ["docker-socket", "node-docker-socket"],
+        env: ["DOCKER_HOST", "DEV_NODE_IP", "DEV_POD_UID"]
+      }
     };
     def without($names): map(select(.name as $name | $names | index($name) | not));
     def set_env($name; $value): .env |= map(if .name == $name then .value = $value else . end);
     ($variant == "workspace") as $workspace
+    | (engine_parts[$engine] // {containers: [], volumes: [], env: []}) as $active
     | (engine_parts | to_entries | map(select(.key != $engine) | .value)) as $unused_engines
-    | .containers |= without($unused_engines | map(.containers[]))
-    | .volumes |= without($unused_engines | map(.volumes[]))
-    | .containers[0].env |= without($unused_engines | map(.env[]))
-    | .containers[0].volumeMounts |= without($unused_engines | map(.volumes[]))
+    | (($unused_engines | map(.volumes[])) - $active.volumes) as $unused_volumes
+    | .containers |= without(($unused_engines | map(.containers[])) - $active.containers)
+    | .volumes |= without($unused_volumes)
+    | .containers[0].env |= without(($unused_engines | map(.env[])) - $active.env)
+    | .containers[0].volumeMounts |= without($unused_volumes)
+    | .containers[0] |= set_env("DEV_CONTAINER_ENGINE"; $engine)
     | .containers |= map(
         if .name == "buildkitd" then set_env("BUILDKITD_CONFIG"; $buildkitd_config)
         elif .name == "dockerd" then
           set_env("DEV_PROJECT_ROOT"; $root)
           | set_env("DEV_REGISTRY_PUSH"; $push_host)
           | .volumeMounts += [{name: "project", mountPath: $root}]
+        elif .name == "docker-proxy" then
+          set_env("DEV_PROJECT_ROOT"; $root)
+          | .volumeMounts += [{name: "project", mountPath: $root, readOnly: true}]
         else . end
       )
     | ($secrets | to_entries | map({index: .key, secret: .value})) as $env_secrets
@@ -184,6 +195,7 @@ project_pod_spec() {
         | .volumes += [{name: "state", persistentVolumeClaim: {claimName: $state_claim}}]
       else
         .volumes |= without(["cache"])
+        | .containers[0].env |= without(["DEV_CONTAINER_ENGINE"])
         | .containers[0].command = ["bash", "-c", ($entrypoint + " --setup-only && touch " + $helper_ready + " && exec sleep infinity")]
         | .containers[0].readinessProbe = {exec: {command: ["test", "-f", $helper_ready]}, periodSeconds: 2}
         | del(.containers[0].ports)

@@ -828,18 +828,22 @@ A running project container keeps its engine until it restarts. The setup prints
 
 The engine is the sidecar that serves `docker` commands in the project containers. Each namespace has one engine for all its projects. Choose the engine for each cluster:
 
-| | `buildkit` | `docker` |
-| :-- | :-- | :-- |
-| Sidecar | BuildKit daemon | Docker daemon with built-in BuildKit |
-| `docker buildx build --push` | Yes | Yes |
-| `docker build`, then `docker run` of the result | No: build results stay in the build cache unless pushed | Yes |
-| `docker run`, `docker ps`, `docker compose up` | No: Docker reports that it cannot connect to the daemon | Yes |
-| Multi-platform builds, all cache export backends, tarball output | Yes | Partly. Create a `docker-container` builder for full BuildKit features. |
-| Access to the node | Build steps run sandboxed | Code in the project container gets root access to the node |
+| | `buildkit` | `docker` | `host` |
+| :-- | :-- | :-- | :-- |
+| Sidecar | BuildKit daemon | Docker daemon with built-in BuildKit | Relay to the Docker daemon of the node |
+| `docker buildx build --push` | Yes | Yes | Yes, to `$DEV_REGISTRY_PULL` |
+| `docker build`, then `docker run` of the result | No: build results stay in the build cache unless pushed | Yes | Yes |
+| `docker run`, `docker ps`, `docker compose up` | No: Docker reports that it cannot connect to the daemon | Yes | Yes |
+| Pods use built images without the registry | No | No | Yes |
+| Bind mounts of project files | Not applicable | Yes, with the project path | Only with `$DEV_PROJECT_NODE_PATH` |
+| Containers survive a restart of the project container | Not applicable | No | Yes |
+| Multi-platform builds, all cache export backends, tarball output | Yes | Partly. Create a `docker-container` builder for full BuildKit features. | Depends on the daemon of the node |
+| Access to the node | Build steps run sandboxed | Code in the project container gets root access to the node | Code in the project container gets root access to the node |
+| Cluster requirement | None | None | The node runs Docker as its container runtime, e.g. Colima with Kubernetes |
 
-Use `docker` on a cluster that you trust, for example a local cluster. Use `buildkit` on a shared or remote cluster.
+Use `docker` or `host` on a cluster that you trust, for example a local cluster. Use `buildkit` on a shared or remote cluster.
 
-Both sidecars run privileged. The difference is the API that the project container reaches. The BuildKit API runs build steps in a sandbox. The Docker API can start a privileged container that mounts the node file system, for example `docker run --privileged -v /:/host`.
+The `buildkit` and `docker` sidecars run privileged. The difference is the API that the project container reaches. The BuildKit API runs build steps in a sandbox. The Docker API can start a privileged container that mounts the node file system, for example `docker run --privileged -v /:/host`.
 
 With the `docker` engine:
 
@@ -852,7 +856,35 @@ With the `docker` engine:
 
 With the `buildkit` engine, the BuildKit build cache lives in a 100Gi volume that the pod owns. A restart deletes it.
 
-Print the sidecar logs with `dev project logs --project <name> --container buildkitd` or `--container dockerd`.
+#### The `host` engine
+
+The `host` engine connects the project containers to the Docker daemon that runs the pods of the node. On Colima with Kubernetes, this is also the Docker daemon of the Mac (the `colima-k8s` Docker context). The setup refuses the `host` engine unless the node runs Docker.
+
+The project containers, the Mac and the kubelet share one image store:
+
+- A pod can run an image that a project container built, without a push. The image tag must not be `latest`, so that the kubelet does not pull it.
+- `docker ps` on the Mac shows the containers that a project container started, and the reverse.
+
+The daemon runs on the node, not in the pod:
+
+- Containers keep running when the project container restarts or stops.
+- A port that `docker run -p 8080:80` publishes is reachable on `$DEV_NODE_IP:8080` in the project container. Colima also forwards it to `localhost:8080` on the Mac.
+- The daemon reaches the registry on `$DEV_REGISTRY_PULL`, because it does not resolve cluster names.
+
+Bind mounts resolve paths on the node, not in the project container. `$PWD` in a project container is a path under the home directory, and Colima mounts the home directory of the Mac at the same path. A bind mount of `$PWD` therefore mounts a directory of the Mac:
+
+```bash
+docker run -v "$PWD:/src" alpine ls /src                        # wrong: a directory of the Mac
+docker run -v "$DEV_PROJECT_NODE_PATH:/src" alpine ls /src       # the project root
+```
+
+If the directory does not exist on the Mac, Docker creates it there. Compose files need `${DEV_PROJECT_NODE_PATH}` instead of relative paths.
+
+`DEV_PROJECT_NODE_PATH` is the directory of the node that the kubelet mounts at the project root. It changes when the project container restarts. A container that mounts it loses the project files if it starts again after a restart of the project container.
+
+The relay sidecar runs as root, without privileges. It mounts the Docker socket of the node.
+
+Print the sidecar logs with `dev project logs --project <name> --container buildkitd`, `--container dockerd` or `--container docker-proxy`.
 
 ## Namespace commands
 
