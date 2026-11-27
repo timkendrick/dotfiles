@@ -91,8 +91,11 @@ The dotfiles keep these files in `~/.local/state`, on macOS and on Linux:
 | SSH known hosts | `UserKnownHostsFile ~/.local/state/ssh/known_hosts` in `~/.ssh/config` |
 | sshd host key | `~/.local/state/dev/sshd/` (dev containers only) |
 | jj repo and workspace config | `~/.config/jj/repos` and `~/.config/jj/workspaces` link to `~/.local/state/jj/` (dev containers only) |
+| herdr session layout | `~/.config/herdr/session.json`, `session-history.json`, `session-snapshots` and `session-backups` link to `~/.local/state/herdr/` (dev containers only) |
 
 jj stores the repo and workspace config outside the repository, in directories keyed by a random ID. A project keeps this config across restarts only with a `jj` project state entry. The default project template has one.
+
+herdr saves the layout of its session next to its config. A project keeps the layout across restarts only with a `herdr` project state entry. A shutdown hook that stops the herdr server saves the last layout (see [Lifecycle hooks](#lifecycle-hooks)).
 
 All project containers of a namespace share one sshd host key, so the known hosts entry of one project container is valid for all of them.
 
