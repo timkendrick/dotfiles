@@ -30,9 +30,12 @@ Start the dev container:
   - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
   - Register the SSH key in $SSH_IDENTITY_SOURCE (if present) for outbound SSH connections
   - Write the marker file $SETUP_MARKER
+  - With DEV_CONTAINER_ENGINE=docker or host, wait up to $DOCKER_WAIT_SECONDS seconds for the Docker daemon
   - With DEV_CONTAINER_ENGINE=host, set DEV_PROJECT_NODE_PATH to the directory of the node that holds
     the project root, as the Docker daemon of the node reports it. Shells load it from a file in
     DEV_STARTUP_ENV_DIR.
+  - Run the startup hook of the project (DEV_HOOK_STARTUP) with container/hook. A failed hook does
+    not stop the container.
   - Run an SSH server in the foreground on port $SSHD_PORT (DEV_SSHD_PORT)
 
 The SSH server keeps its host key in $SSHD_STATE_DIR, and its config in $SSHD_RUN_DIR.
@@ -92,16 +95,25 @@ print_sshd_setenv_line() {
   echo "$line"
 }
 
+# Wait until the Docker daemon of the engine answers, for the engines that serve the Docker API
+wait_for_docker() {
+  case "${DEV_CONTAINER_ENGINE:-}" in
+    docker|host) ;;
+    *) return 0 ;;
+  esac
+  local attempt
+  for ((attempt = 0; attempt < DOCKER_WAIT_SECONDS; attempt++)); do
+    docker version >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  log "Warning: the Docker daemon did not answer within $DOCKER_WAIT_SECONDS seconds"
+}
+
 # Export the directory of the node that the Docker daemon of the node mounts at the project root
 # Bind mounts of the daemon resolve paths on the node, so they need this directory instead of the
 # project root. The daemon finds the dev container of this pod by the labels that the kubelet sets.
 export_project_node_path() {
   [[ "${DEV_CONTAINER_ENGINE:-}" == host ]] || return 0
-  local attempt
-  for ((attempt = 0; attempt < DOCKER_WAIT_SECONDS; attempt++)); do
-    docker version >/dev/null 2>&1 && break
-    sleep 1
-  done
   local container path
   container="$(docker ps --quiet \
     --filter "label=io.kubernetes.pod.uid=${DEV_POD_UID:-}" \
@@ -197,7 +209,10 @@ if [[ "$setup_only" == true ]]; then
   exit 0
 fi
 
+wait_for_docker
 export_project_node_path
+# A failed startup hook leaves the container running. The hook records its exit status.
+"$DOTFILES_PATH/container/hook" startup start || true
 configure_sshd
 log "Starting SSH server on port $SSHD_PORT"
 exec /usr/sbin/sshd -D -e -f "$SSHD_RUN_DIR/sshd_config"

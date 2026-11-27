@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STARTUP_STATUS_FILE="/tmp/dev-startup-hook-status"
+
+usage() {
+  local command_name
+  command_name="$(basename "$0")"
+  cat <<EOF
+Usage: $command_name <startup|shutdown> <trigger>
+
+Run a lifecycle hook of the project in the project root (DEV_PROJECT_ROOT).
+
+The hook command is the value of DEV_HOOK_STARTUP or DEV_HOOK_SHUTDOWN. Without a command, the
+script does nothing. The command runs with bash, with the env vars of the mounted env secrets in
+DOTFILES_ENV_MOUNT_DIR and of the files in DEV_STARTUP_ENV_DIR. DEV_HOOK_TRIGGER is set to <trigger>.
+
+The startup hook writes its exit status to $STARTUP_STATUS_FILE.
+
+Arguments:
+  <startup|shutdown>  Hook to run
+  <trigger>           Value of DEV_HOOK_TRIGGER (e.g. start, stop or manual)
+
+Options:
+  -h, --help  Show this help message and exit
+EOF
+}
+
+log() {
+  echo "[$(basename "$0")] $*" >&2
+}
+
+# Export one env var per file of a directory
+load_env_dir() {
+  local dir="$1"
+  local file name
+  [[ -n "$dir" && -d "$dir" ]] || return 0
+  for file in "$dir"/*; do
+    [[ -f "$file" ]] || continue
+    name="${file##*/}"
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    export "$name=$(cat "$file")"
+  done
+}
+
+# Export the env vars of the mounted env secrets, as the shell does
+load_env_dirs() {
+  local dir
+  [[ -n "${DOTFILES_ENV_MOUNT_DIR:-}" && -d "$DOTFILES_ENV_MOUNT_DIR" ]] || return 0
+  for dir in "$DOTFILES_ENV_MOUNT_DIR"/*/; do
+    load_env_dir "${dir%/}"
+  done
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+esac
+[[ $# -eq 2 ]] || { usage >&2; exit 1; }
+hook="$1"
+trigger="$2"
+case "$hook" in
+  startup) command="${DEV_HOOK_STARTUP:-}" ;;
+  shutdown) command="${DEV_HOOK_SHUTDOWN:-}" ;;
+  *) log "Unknown hook: $hook"; usage >&2; exit 1 ;;
+esac
+[[ -n "$command" ]] || exit 0
+
+load_env_dirs
+load_env_dir "${DEV_STARTUP_ENV_DIR:-}"
+export DEV_HOOK_TRIGGER="$trigger"
+log "Running the $hook hook: $command"
+status=0
+(cd "${DEV_PROJECT_ROOT:?}" && bash -c "$command") || status=$?
+if [[ "$status" -eq 0 ]]; then
+  log "The $hook hook completed"
+else
+  log "Error: the $hook hook failed with exit status $status"
+fi
+if [[ "$hook" == startup ]]; then
+  echo "$status" >"$STARTUP_STATUS_FILE"
+fi
+exit "$status"
