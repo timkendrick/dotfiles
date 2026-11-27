@@ -26,6 +26,11 @@ BACKUP_HELPER_IMAGE="debian:stable-slim"
 BACKUP_STATE_MOUNT="/backup/state"
 ENV_MOUNT_DIR="/run/secrets/env"
 DEFAULT_REGISTRY_PORT=5000
+# Engine "host" stores the dev image of a namespace as <prefix><namespace>:<tag> in the node's Docker daemon
+NODE_IMAGE_PREFIX="dev-"
+DOCKER_RELAY_POD="dev-docker-relay"
+# Port of the relay pod that serves the node's Docker daemon, inside the pod network namespace only
+DOCKER_RELAY_PORT=2375
 REGISTRY_CONFIG_PATH="/etc/distribution/config.yml"
 SSHD_PORT=2222
 # Written by the container entrypoint after the setup. Newer files in the home directory are lost on restart.

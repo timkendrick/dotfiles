@@ -64,7 +64,7 @@ registry_tags() {
 }
 
 # Print the tags of the dev image that a prune keeps: the tag of the last build, and the tags that the
-# project Deployments run (so that a restarted project container can pull its image)
+# project Deployments run (so that a restarted project container finds its image)
 kept_image_tags() {
   setting image-tag
   local images image
@@ -75,49 +75,32 @@ kept_image_tags() {
   done
 }
 
-# Forward a free local port to the registry. Sets registry_forward_pid and registry_forward_port.
-start_registry_port_forward() {
-  local output
-  output="$(mktemp)"
-  kube port-forward --address 127.0.0.1 deployment/registry ":$(setting registry-port)" </dev/null >"$output" 2>&1 &
-  registry_forward_pid=$!
-  registry_forward_port=""
-  local _
-  for _ in {1..100}; do
-    registry_forward_port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$output" | head -n 1)"
-    [[ -z "$registry_forward_port" ]] || break
-    kill -0 "$registry_forward_pid" 2>/dev/null || break
-    sleep 0.1
+# Print the tags that a prune removes, one per line: the tags that are not kept
+# Usage: unkept_tags <kept-tags> <tags>  (newline-separated lists)
+unkept_tags() {
+  local kept="$1"
+  local tags="$2"
+  local tag
+  for tag in $tags; do
+    if ! printf '%s\n' "$kept" | grep -qxF "$tag"; then
+      echo "$tag"
+    fi
   done
-  if [[ -z "$registry_forward_port" ]]; then
-    log "Warning: cannot forward a port to the registry: $(tr '\n' ' ' <"$output")"
-    rm -f "$output"
-    stop_registry_port_forward
-    return 1
-  fi
-  rm -f "$output"
-}
-
-stop_registry_port_forward() {
-  [[ -n "$registry_forward_pid" ]] || return 0
-  kill "$registry_forward_pid" 2>/dev/null || true
-  wait "$registry_forward_pid" 2>/dev/null || true
-  registry_forward_pid=""
 }
 
 # Remove tags of the dev image from the registry. The manifests stay until garbage collection.
 delete_image_tags() {
-  start_registry_port_forward || return 1
+  start_port_forward deployment/registry "$(setting registry-port)" "the registry" || return 1
   local tag status=0
   for tag in "$@"; do
     log "Removing dev:$tag from the registry"
     if ! curl --fail --silent --show-error --request DELETE \
-      "http://127.0.0.1:$registry_forward_port/v2/dev/manifests/$tag" >/dev/null; then
+      "http://127.0.0.1:$forward_port/v2/dev/manifests/$tag" >/dev/null; then
       log "Warning: cannot remove dev:$tag from the registry"
       status=1
     fi
   done
-  stop_registry_port_forward
+  stop_port_forward
   return "$status"
 }
 
@@ -150,11 +133,9 @@ prune_registry() {
     return 1
   fi
   local removed=() tag
-  for tag in $tags; do
-    if ! printf '%s\n' "$kept" | grep -qxF "$tag"; then
-      removed+=("$tag")
-    fi
-  done
+  while IFS= read -r tag; do
+    [[ -n "$tag" ]] && removed+=("$tag")
+  done < <(unkept_tags "$kept" "$tags")
   local status=0
   if [[ ${#removed[@]} -eq 0 ]]; then
     log "The registry has no other tags of the dev image"
@@ -176,12 +157,36 @@ ensure_registry() {
   wait_for_registry
 }
 
+delete_registry() {
+  kube delete deployments,services,configmaps --selector "$PART_OF_LABEL,app.kubernetes.io/component=registry" \
+    --wait >&2
+}
+
+# Exit with an error if the namespace has no registry, because the node's Docker daemon stores its images
+require_registry() {
+  ! uses_node_image_store \
+    || die "namespace $namespace has no registry: engine host stores the dev image in the Docker daemon of node $(setting node)"
+}
+
+# Remove the dev images that a prune does not keep, from the registry or from the node's Docker daemon
+# Returns 1 if a step fails.
+prune_dev_images() {
+  if uses_node_image_store; then
+    prune_node_images
+  else
+    prune_registry
+  fi
+}
+
 cmd_image_prune() {
-  resource_exists deployment registry || die "namespace $namespace has no registry: run \"dev namespace setup\""
-  prune_registry || die "the image prune failed"
+  if ! uses_node_image_store; then
+    resource_exists deployment registry || die "namespace $namespace has no registry: run \"dev namespace setup\""
+  fi
+  prune_dev_images || die "the image prune failed"
 }
 
 cmd_registry_logs() {
+  require_registry
   local args=(logs deployment/registry --container registry)
   [[ "$opt_follow" == true ]] && args+=(--follow)
   exec kubectl ${kube_args[@]+"${kube_args[@]}"} --namespace "$namespace" "${args[@]}"

@@ -110,6 +110,8 @@ project_pod_spec() {
     --arg home "$home" \
     --arg root "$root" \
     --arg image "$(dev_image)" \
+    --arg pull_policy "$(dev_image_pull_policy)" \
+    --argjson registry "$(if uses_node_image_store; then echo false; else echo true; fi)" \
     --arg node "$(setting node)" \
     --arg node_label "$NODE_HOSTNAME_LABEL" \
     --arg push_host "$(registry_push_host)" \
@@ -161,6 +163,7 @@ project_pod_spec() {
     | ($secrets | to_entries | map({index: .key, secret: .value})) as $env_secrets
     | .nodeSelector = {($node_label): $node}
     | .initContainers[0].image = $image
+    | .initContainers[0].imagePullPolicy = $pull_policy
     | .initContainers[0].command += [$root, ($home + "/.cache")]
     | .initContainers[0].volumeMounts = [{name: "project", mountPath: $root}]
     | if $workspace then
@@ -173,9 +176,13 @@ project_pod_spec() {
         .initContainers[0].command |= .[:-1]
       end
     | .containers[0].image = $image
-    | .containers[0].env += [
-        {name: "DEV_REGISTRY_PUSH", value: $push_host},
-        {name: "DEV_REGISTRY_PULL", value: $pull_host},
+    | .containers[0].imagePullPolicy = $pull_policy
+    | .containers[0].env += (
+        if $registry then
+          [{name: "DEV_REGISTRY_PUSH", value: $push_host}, {name: "DEV_REGISTRY_PULL", value: $pull_host}]
+        else [] end
+      )
+      + [
         {name: "DEV_PROJECT", value: $name},
         {name: "DEV_PROJECT_ROOT", value: $root}
       ]
@@ -317,7 +324,38 @@ regenerate_all_project_deployments() {
 wait_for_project_container() {
   local name="$1"
   log "Waiting for the project container of $name"
-  kube rollout status "deployment/$(project_resource "$name")" --timeout=10m >&2
+  wait_unless_image_missing "$PROJECT_LABEL=$name,app.kubernetes.io/component=workspace" \
+    kube rollout status "deployment/$(project_resource "$name")" --timeout=10m >&2
+}
+
+# Print the reasons why containers of pods wait, one per line
+# Usage: pod_waiting_reasons <pod> | --selector <selector>
+pod_waiting_reasons() {
+  kube get pods "$@" --output json 2>/dev/null | jq --raw-output '
+    (.items // [.])[]
+    | (.status.initContainerStatuses // []) + (.status.containerStatuses // [])
+    | .[].state.waiting.reason // empty
+  '
+}
+
+# Run a command that waits for pods, and exit with an error if a pod misses the dev image
+# With pull policy Never, a pod waits forever for an image that the node does not have.
+# Usage: wait_unless_image_missing <pod>|<selector> <command>...
+wait_unless_image_missing() {
+  local pods=("$1")
+  shift
+  [[ "${pods[0]}" != *=* ]] || pods=(--selector "${pods[0]}")
+  "$@" &
+  local pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if pod_waiting_reasons "${pods[@]}" | grep -qxF ErrImageNeverPull; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      die "node $(setting node) does not have the image $(dev_image): run \"dev image build\""
+    fi
+    sleep 2
+  done
+  wait "$pid"
 }
 
 # ---------------------------------------------------------------------------
@@ -336,7 +374,7 @@ run_helper_pod() {
     '{apiVersion: "v1", kind: "Pod", metadata: {name: $name, labels: $labels}, spec: $spec}' \
     | kube apply --filename - >/dev/null
   log "Waiting for the helper pod $pod on $(current_side)"
-  if ! kube wait --for=condition=Ready "pod/$pod" --timeout=10m >/dev/null; then
+  if ! wait_unless_image_missing "$pod" kube wait --for=condition=Ready "pod/$pod" --timeout=10m >/dev/null; then
     kube logs "pod/$pod" --all-containers --tail=20 >&2 || true
     die "the helper pod $pod did not start"
   fi
@@ -359,6 +397,7 @@ start_state_helper() {
   local spec
   spec="$(jq --null-input \
     --arg image "$(dev_image)" \
+    --arg pull_policy "$(dev_image_pull_policy)" \
     --arg node "$(setting node)" \
     --arg node_label "$NODE_HOSTNAME_LABEL" \
     --arg claim "$STATE_PVC" \
@@ -370,6 +409,7 @@ start_state_helper() {
       initContainers: [{
         name: "prepare-volumes",
         image: $image,
+        imagePullPolicy: $pull_policy,
         securityContext: {runAsUser: 0},
         command: ["sh", "-c", "chown \"$(stat -c %u:%g /opt/dotfiles)\" \"$1\"", "prepare-volumes", $mount],
         volumeMounts: [{name: "state", mountPath: $mount}]
@@ -377,6 +417,7 @@ start_state_helper() {
       containers: [{
         name: "dev",
         image: $image,
+        imagePullPolicy: $pull_policy,
         command: ["sleep", "infinity"],
         volumeMounts: [{name: "state", mountPath: $mount}]
       }],

@@ -1,0 +1,28 @@
+# Relay of the node's Docker daemon, for dev commands that run Docker CLI commands against it through a
+# port-forward
+# The relay listens on the loopback interface of the pod only, so other pods cannot reach it.
+# bin/dev fills in the name, the labels, the node and the listen port, and uses the image of the
+# docker-proxy sidecar of the project template.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: docker-relay
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: relay
+      image: socat
+      args:
+        - TCP-LISTEN:<port>,bind=127.0.0.1,fork,reuseaddr
+        - UNIX-CONNECT:/run/node-docker/docker.sock
+      securityContext:
+        runAsUser: 0
+      volumeMounts:
+        - name: node-docker-socket
+          mountPath: /run/node-docker/docker.sock
+  volumes:
+    - name: node-docker-socket
+      hostPath:
+        path: /var/run/docker.sock
+        type: Socket

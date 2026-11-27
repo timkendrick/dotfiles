@@ -41,17 +41,59 @@ write_build_context() {
 }
 
 cmd_build() {
-  local node arch tag image builder
-  node="$(setting node)"
-  arch="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get node "$node" --output "jsonpath={.metadata.labels.kubernetes\.io/arch}")"
-  [[ -n "$arch" ]] || die "cannot read the architecture of node $node"
+  if uses_node_image_store && [[ "$opt_retain_builder" == true ]]; then
+    die "engine host builds in the Docker daemon of the node, without a builder pod: --retain-builder does not apply"
+  fi
+  local tag
   tag="$(image_tag)"
-  image="$(registry_push_host)/dev:$tag"
-  builder="dev-builder-$(dns_label "$(resolve_context)")-$namespace"
-
   ensure_work_dir
   mkdir -p "$work_dir/context"
   write_build_context "$work_dir/context"
+  local build_args=(
+    --file "$work_dir/context/$DOCKERFILE_PATH"
+    --build-arg "USERNAME=$(setting username)"
+    --build-arg "USER_HOME=$(user_home)"
+  )
+  if uses_node_image_store; then
+    build_in_node_docker "$tag" "${build_args[@]}"
+  else
+    build_with_builder_pod "$tag" "${build_args[@]}"
+  fi
+
+  set_setting image-tag "$tag"
+  save_settings
+  log "Built $(dev_image)"
+  if [[ "$opt_prune" == true ]]; then
+    prune_dev_images || log "Warning: the image prune failed. Run \"dev image prune\" to try again."
+  fi
+  log "Run \"dev project start --project <name>\" to start a project container with this image"
+}
+
+# Build the dev image in the node's Docker daemon, which keeps its build cache between builds
+# Usage: build_in_node_docker <tag> <build-argument>...
+build_in_node_docker() {
+  local tag="$1"
+  shift
+  local image
+  image="$(node_image_repository):$tag"
+  open_node_docker
+  log "Building $image in the Docker daemon of node $(setting node)"
+  node_docker buildx build --builder default "$@" --tag "$image" "$work_dir/context" \
+    || die "the image build failed"
+}
+
+# Build the dev image in a BuildKit pod on the node, and push it to the registry
+# Usage: build_with_builder_pod <tag> <build-argument>...
+build_with_builder_pod() {
+  local tag="$1"
+  shift
+  local node arch image builder
+  node="$(setting node)"
+  arch="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get node "$node" --output "jsonpath={.metadata.labels.kubernetes\.io/arch}")"
+  [[ -n "$arch" ]] || die "cannot read the architecture of node $node"
+  image="$(registry_push_host)/dev:$tag"
+  builder="dev-builder-$(dns_label "$(resolve_context)")-$namespace"
+
   buildkitd_config >"$work_dir/buildkitd.toml"
   write_minified_kubeconfig "$work_dir/kubeconfig"
 
@@ -81,9 +123,7 @@ cmd_build() {
     --builder "$builder" \
     "${cache_args[@]}" \
     --platform "linux/$arch" \
-    --file "$work_dir/context/$DOCKERFILE_PATH" \
-    --build-arg "USERNAME=$(setting username)" \
-    --build-arg "USER_HOME=$(user_home)" \
+    "$@" \
     --tag "$image" \
     --push \
     "$work_dir/context" || build_status=$?
@@ -93,14 +133,6 @@ cmd_build() {
     KUBECONFIG="$work_dir/kubeconfig" docker buildx rm "$builder" >&2 || true
   fi
   [[ "$build_status" -eq 0 ]] || die "the image build failed"
-
-  set_setting image-tag "$tag"
-  save_settings
-  log "Built $image"
-  if [[ "$opt_prune" == true ]]; then
-    prune_registry || log "Warning: the image prune failed. Run \"dev image prune\" to try again."
-  fi
-  log "Run \"dev project start --project <name>\" to start a project container with this image"
 }
 
 

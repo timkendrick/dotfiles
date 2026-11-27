@@ -617,7 +617,7 @@ cmd_project_start() {
   save_settings
   local tag
   tag="$(setting image-tag)"
-  if ! registry_tags | grep -qxF "$tag"; then
+  if ! uses_node_image_store && ! registry_tags | grep -qxF "$tag"; then
     die "the registry does not contain dev:$tag (the registry loses its images when it restarts): run \"dev image build\""
   fi
   apply_project_deployment "$name" 1

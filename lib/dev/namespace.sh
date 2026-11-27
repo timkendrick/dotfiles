@@ -20,6 +20,16 @@ check_setup_name_clashes() {
   [[ ${#clashes[@]} -eq 0 ]] || die "namespace $namespace has resources that dev did not create: ${clashes[*]}"
 }
 
+# Print where an engine stores the dev image: "node" for the node's Docker daemon, "registry" otherwise
+# A namespace without an engine used the registry.
+engine_image_store() {
+  if [[ "$1" == host ]]; then
+    echo node
+  else
+    echo registry
+  fi
+}
+
 cmd_namespace_setup() {
   check_setup_name_clashes
   local previous_engine node port engine username
@@ -45,17 +55,33 @@ cmd_namespace_setup() {
   fi
   username="$(setting username)"
   [[ -n "$username" ]] || username="$(dns_label "$(whoami)")"
+  local store_changes=false
+  [[ "$(engine_image_store "$previous_engine")" == "$(engine_image_store "$engine")" ]] || store_changes=true
 
   ensure_namespace
+  if [[ "$store_changes" == true && "$(engine_image_store "$previous_engine")" == node ]]; then
+    remove_all_node_images || warn "some dev images remain on node $node"
+  fi
   set_setting engine "$engine"
   set_setting node "$node"
   set_setting registry-port "$port"
   set_setting username "$username"
+  [[ "$store_changes" == false ]] || unset_setting image-tag
   save_settings
-  ensure_registry
+  if uses_node_image_store; then
+    if resource_exists deployment registry; then
+      log "Deleting the registry: engine host stores the dev image in the Docker daemon of node $node"
+      delete_registry
+    fi
+  else
+    ensure_registry
+  fi
   log "Namespace $namespace runs on node $node with the $engine engine"
 
   [[ "$engine" != "$previous_engine" ]] || return 0
+  if [[ "$store_changes" == true && -n "$previous_engine" ]]; then
+    log "The $engine engine stores the dev image elsewhere: run \"dev image build$(global_options_hint)\""
+  fi
   local running
   running="$(running_projects)"
   [[ -n "$running" ]] || return 0
@@ -72,7 +98,11 @@ cmd_namespace_status() {
   echo "Namespace:      $namespace"
   echo "Engine:         ${engine:-(not set up)}"
   echo "Node:           $(setting node)"
-  echo "Registry:       push to $(registry_push_host), pull from $(registry_pull_host)"
+  if uses_node_image_store; then
+    echo "Registry:       (none: the Docker daemon of the node stores $(node_image_repository))"
+  else
+    echo "Registry:       push to $(registry_push_host), pull from $(registry_pull_host)"
+  fi
   echo "Image tag:      $(setting image-tag)"
   echo "Env secrets:    $DEFAULT_ENV_SECRET $(mounted_env_secrets)"
   local plugins
@@ -88,8 +118,14 @@ cmd_namespace_status() {
   echo
   kube get deployments,pods,services,persistentvolumeclaims --selector "$PART_OF_LABEL" --output wide
   echo
-  echo "Registry tags:"
-  registry_tags | sed 's/^/  /' || true
+  if uses_node_image_store; then
+    open_node_docker
+    echo "Dev image tags on node $(setting node):"
+    node_image_tags | sed 's/^/  /' || true
+  else
+    echo "Registry tags:"
+    registry_tags | sed 's/^/  /' || true
+  fi
 }
 
 # Delete all projects, the state volume, and the env and plugin secrets
@@ -122,8 +158,12 @@ remove_user_data() {
 }
 
 remove_infrastructure() {
+  if uses_node_image_store; then
+    log "Deleting the dev images of namespace $namespace from node $(setting node)"
+    remove_all_node_images || warn "some dev images remain on node $(setting node)"
+  fi
   log "Deleting the registry and the settings"
-  kube delete deployments,services --selector "$PART_OF_LABEL,app.kubernetes.io/component=registry" --wait >&2
+  delete_registry
   kube delete configmap --selector "$PART_OF_LABEL" >&2
 }
 

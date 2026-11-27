@@ -8,9 +8,11 @@ stub_pod_spec_inputs() {
   stub_definition="$1"
   stub_engine="${2:-buildkit}"
   work_dir=""
+  namespace=ns
   setting() {
     case "$1" in
       engine) echo "$stub_engine" ;;
+      image-tag) echo t1 ;;
       username) echo tk ;;
       node) echo node-1 ;;
       *) echo "" ;;
@@ -19,7 +21,6 @@ stub_pod_spec_inputs() {
   project_definition() { echo "$stub_definition"; }
   mounted_env_secrets() { :; }
   persisted_state_dirs() { echo zsh; }
-  dev_image() { echo dev:test; }
   registry_push_host() { echo push.example; }
   registry_pull_host() { echo pull.example; }
 }
@@ -154,6 +155,38 @@ test_workload_helper_has_no_engine() {
     assert_not_contains "$parts" DEV_CONTAINER_ENGINE
     assert_not_contains "$parts" cache
   done
+}
+
+test_workload_dev_image_per_engine() {
+  local engine spec env
+  for engine in buildkit docker host; do
+    stub_pod_spec_inputs '{}' "$engine"
+    spec="$(project_pod_spec grfn workspace)"
+    env="$(jq --raw-output '.spec.containers[0].env[].name' <<<"$spec")"
+    if [[ "$engine" == host ]]; then
+      assert_eq "dev-ns:t1 Never" "$(jq --raw-output '.spec.containers[0] | "\(.image) \(.imagePullPolicy)"' <<<"$spec")"
+      assert_eq "dev-ns:t1 Never" "$(jq --raw-output '.spec.initContainers[0] | "\(.image) \(.imagePullPolicy)"' <<<"$spec")"
+      assert_not_contains "$env" DEV_REGISTRY
+    else
+      assert_eq "pull.example/dev:t1 IfNotPresent" "$(jq --raw-output '.spec.containers[0] | "\(.image) \(.imagePullPolicy)"' <<<"$spec")"
+      assert_contains "$env" DEV_REGISTRY_PUSH
+      assert_contains "$env" DEV_REGISTRY_PULL
+    fi
+  done
+}
+
+# shellcheck disable=SC2329
+test_workload_wait_unless_image_missing() {
+  stub_pod_spec_inputs '{}' host
+  stub_reasons=ErrImageNeverPull
+  pod_waiting_reasons() { echo "$stub_reasons"; }
+  local output status=0
+  output="$(wait_unless_image_missing "a=b" sleep 30 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_contains "$output" "does not have the image dev-ns:t1"
+  stub_reasons=ContainerCreating
+  assert_status 0 wait_unless_image_missing pod-1 true
+  assert_status 3 wait_unless_image_missing pod-1 sh -c 'exit 3'
 }
 
 test_workload_unknown_engine() {

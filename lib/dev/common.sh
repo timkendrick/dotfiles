@@ -206,6 +206,40 @@ resolve_kubeconfig() {
   echo "${resolved[*]}"
 }
 
+# Forward a free local port to a port of a resource. Sets forward_pid and forward_port.
+# Usage: start_port_forward <resource> <port> <description>
+start_port_forward() {
+  local resource="$1"
+  local port="$2"
+  local description="$3"
+  local output
+  output="$(mktemp)"
+  kube port-forward --address 127.0.0.1 "$resource" ":$port" </dev/null >"$output" 2>&1 &
+  forward_pid=$!
+  forward_port=""
+  local _
+  for _ in {1..100}; do
+    forward_port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$output" | head -n 1)"
+    [[ -z "$forward_port" ]] || break
+    kill -0 "$forward_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [[ -z "$forward_port" ]]; then
+    log "Warning: cannot forward a port to $description: $(tr '\n' ' ' <"$output")"
+    rm -f "$output"
+    stop_port_forward
+    return 1
+  fi
+  rm -f "$output"
+}
+
+stop_port_forward() {
+  [[ -n "$forward_pid" ]] || return 0
+  kill "$forward_pid" 2>/dev/null || true
+  wait "$forward_pid" 2>/dev/null || true
+  forward_pid=""
+}
+
 # Write a kubeconfig file that contains only the current context, for tools that cannot select a context
 write_minified_kubeconfig() {
   local path="$1"
@@ -314,9 +348,39 @@ registry_pull_host() {
   echo "localhost:$(setting registry-port)"
 }
 
-# Print the dev image that the last build pushed, as the node pulls it
+# Return 0 if the dev image lives in the image store of the node's Docker daemon instead of the registry
+# Engine "host" has no registry. Its pods run images from the image store of the node's Docker daemon.
+uses_node_image_store() {
+  [[ "$(setting engine)" == host ]]
+}
+
+# Print the repository of the dev image of the namespace in the node's Docker daemon
+node_image_repository() {
+  echo "$NODE_IMAGE_PREFIX$namespace"
+}
+
+# Print the repository of the dev image, as the pods refer to it
+dev_image_repository() {
+  if uses_node_image_store; then
+    node_image_repository
+  else
+    echo "$(registry_pull_host)/dev"
+  fi
+}
+
+# Print the dev image of the last build, as the pods refer to it
 dev_image() {
-  echo "$(registry_pull_host)/dev:$(setting image-tag)"
+  echo "$(dev_image_repository):$(setting image-tag)"
+}
+
+# Print the pull policy of the pods that run the dev image
+# The kubelet cannot pull an image of the node's image store, so a missing image fails at once.
+dev_image_pull_policy() {
+  if uses_node_image_store; then
+    echo Never
+  else
+    echo IfNotPresent
+  fi
 }
 
 # Print the space-separated names of the secrets that "dev namespace env mount" added

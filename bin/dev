@@ -18,22 +18,26 @@ All project containers of a namespace share the state volume, which holds the pe
 subdirectories of ~/.local/state. The rest of the home directory resets when a container restarts.
 
 Each dev container is an Ubuntu image with the dotfiles installed, an SSH server and a container
-engine sidecar. Images are stored in a registry in the same namespace. All pods run on the same node.
+engine sidecar. Images are stored in a registry in the same namespace, or with engine host in the
+Docker daemon of the node. All pods run on the same node.
 
 Run "namespace setup" once per namespace before the other commands.
 
 Image commands:
-  image build [options]      Build the dev container image in the cluster and push it to the registry
-      --retain-builder         Keep the BuildKit builder pod after the build, for debugging
-      --prune                  After the build, remove the older dev images from the registry
-  image prune [--dry-run]    Remove the dev images from the registry, except the image of the last build
-                             and the images that project Deployments run. Then free their space.
+  image build [options]      Build the dev container image in the cluster and push it to the registry.
+                             With engine host, build it in the Docker daemon of the node instead.
+      --retain-builder         Keep the BuildKit builder pod after the build, for debugging. Not for
+                               engine host.
+      --prune                  After the build, remove the older dev images
+  image prune [--dry-run]    Remove the dev images from the registry (or with engine host, from the
+                             node), except the image of the last build and the images that project
+                             Deployments run. Then free their space.
                              Do not run this while an image push to the registry runs.
-  registry logs [--follow]   Print the logs of the registry
+  registry logs [--follow]   Print the logs of the registry. Not for engine host.
 
 Namespace commands:
-  namespace setup [options]  Create the namespace (if needed), store its settings and start the registry.
-                             Run it again to change the engine. The node and the registry port are fixed
+  namespace setup [options]  Create the namespace (if needed), store its settings and start the registry
+                             (except with engine host). Run it again to change the engine. The node and the registry port are fixed
                              after the first setup.
       --engine <engine>        Container engine sidecar of the project containers. Required for the
                                first setup.
@@ -41,10 +45,11 @@ Namespace commands:
                                  docker: a Docker daemon builds and runs images. Code in the project
                                    container gets root access to the node.
                                  host: the Docker daemon of the node builds and runs images, which
-                                   the node's pods can use without the registry. The node must run
-                                   Docker. Bind mounts resolve paths on the node: mount project
-                                   files from \$DEV_PROJECT_NODE_PATH. Code in the project
-                                   container gets root access to the node.
+                                   the node's pods use directly. The namespace has no registry.
+                                   The node must run Docker. Bind mounts resolve paths on the
+                                   node: mount project files from \$DEV_PROJECT_NODE_PATH. Code in
+                                   the project container gets root access to the node. A change
+                                   between host and another engine requires a new image build.
       --node <name>            Node to run all pods on. Required unless the cluster has one node.
       --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
   namespace status           Show the settings, the projects, the state volume and the registry tags
@@ -199,7 +204,8 @@ On macOS, the SSH connection also forwards the clipboard: pbcopy and pbpaste in 
 use the local clipboard (requires socat locally).
 
 Inside a dev container, push images to \$DEV_REGISTRY_PUSH and refer to them in pod specs as
-\$DEV_REGISTRY_PULL (for example \$DEV_REGISTRY_PULL/app:1.0).
+\$DEV_REGISTRY_PULL (for example \$DEV_REGISTRY_PULL/app:1.0). With engine host, pods use the images
+of the node's Docker daemon directly.
 EOF
 }
 
@@ -207,6 +213,8 @@ EOF
 source "$LIB_PATH/common.sh"
 # shellcheck source=lib/dev/registry.sh
 source "$LIB_PATH/registry.sh"
+# shellcheck source=lib/dev/node_docker.sh
+source "$LIB_PATH/node_docker.sh"
 # shellcheck source=lib/dev/build.sh
 source "$LIB_PATH/build.sh"
 # shellcheck source=lib/dev/workload.sh
@@ -281,8 +289,8 @@ opt_config_strategy=""
 opt_files_strategy=""
 positionals=()
 given_options=()
-registry_forward_pid=""
-registry_forward_port=""
+forward_pid=""
+forward_port=""
 
 # Options that each command accepts, in addition to the global options
 command_options() {

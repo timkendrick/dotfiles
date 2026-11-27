@@ -25,10 +25,12 @@ stub_namespace_setup() {
     esac
   }
   resolve_context() { echo ctx; }
-  resource_exists() { [[ " $stub_clashes " == *" $1 "* ]]; }
+  resource_exists() { [[ " $stub_clashes " == *" $1${2:+/$2} "* ]]; }
   is_dev_resource() { return 1; }
   ensure_namespace() { :; }
-  ensure_registry() { :; }
+  ensure_registry() { echo ensure_registry >>calls.txt; }
+  delete_registry() { echo delete_registry >>calls.txt; }
+  remove_all_node_images() { echo remove_all_node_images >>calls.txt; }
   save_settings() { echo "$settings_json" >saved-settings.json; }
   running_projects() { [[ -z "$stub_running" ]] || printf '%s\n' "$stub_running"; }
   whoami() { echo Tk; }
@@ -110,6 +112,36 @@ test_namespace_setup_host_requires_docker_runtime() {
   stub_runtime="docker://28.3.3"
   cmd_namespace_setup 2>/dev/null
   assert_eq host "$(saved_setting engine)"
+}
+
+test_namespace_setup_image_store_changes() {
+  stub_namespace_setup '{"engine": "buildkit", "node": "n1", "registry-port": "5000", "username": "tk", "image-tag": "t1"}'
+  stub_clashes="deployment/registry"
+  is_dev_resource() { return 0; }
+  opt_engine=host
+  local output
+  output="$(cmd_namespace_setup 2>&1)"
+  assert_eq "" "$(saved_setting image-tag)"
+  assert_eq delete_registry "$(cat calls.txt)"
+  assert_contains "$output" "dev image build"
+
+  rm calls.txt
+  settings_json="$(cat saved-settings.json)"
+  set_setting image-tag t2
+  opt_engine=docker
+  cmd_namespace_setup 2>/dev/null
+  assert_eq "" "$(saved_setting image-tag)"
+  assert_eq $'remove_all_node_images\nensure_registry' "$(cat calls.txt)"
+}
+
+test_namespace_setup_same_image_store() {
+  stub_namespace_setup '{"engine": "buildkit", "node": "n1", "registry-port": "5000", "username": "tk", "image-tag": "t1"}'
+  opt_engine=docker
+  local output
+  output="$(cmd_namespace_setup 2>&1)"
+  assert_eq t1 "$(saved_setting image-tag)"
+  assert_eq ensure_registry "$(cat calls.txt)"
+  assert_not_contains "$output" "dev image build"
 }
 
 test_namespace_require_setup() {

@@ -816,7 +816,7 @@ The setup does these steps:
 1. Check that the namespace has no `dev-settings` ConfigMap, `registry` Deployment or `registry` Service that `dev` did not create. The setup refuses otherwise, and changes nothing.
 2. Create the namespace if it does not exist. Other resources in the namespace stay.
 3. Store the engine, the node, the registry port and the user name in the `dev-settings` ConfigMap.
-4. Start the registry.
+4. Start the registry, except with the `host` engine.
 
 The first setup requires `--engine`. `--node` is required when the cluster has more than one node. `--registry-port` defaults to 5000.
 
@@ -831,7 +831,7 @@ The engine is the sidecar that serves `docker` commands in the project container
 | | `buildkit` | `docker` | `host` |
 | :-- | :-- | :-- | :-- |
 | Sidecar | BuildKit daemon | Docker daemon with built-in BuildKit | Relay to the Docker daemon of the node |
-| `docker buildx build --push` | Yes | Yes | Yes, to `$DEV_REGISTRY_PULL` |
+| `docker buildx build --push` | Yes | Yes | No: the namespace has no registry |
 | `docker build`, then `docker run` of the result | No: build results stay in the build cache unless pushed | Yes | Yes |
 | `docker run`, `docker ps`, `docker compose up` | No: Docker reports that it cannot connect to the daemon | Yes | Yes |
 | Pods use built images without the registry | No | No | Yes |
@@ -869,7 +869,17 @@ The daemon runs on the node, not in the pod:
 
 - Containers keep running when the project container restarts or stops.
 - A port that `docker run -p 8080:80` publishes is reachable on `$DEV_NODE_IP:8080` in the project container. Colima also forwards it to `localhost:8080` on the Mac.
-- The daemon reaches the registry on `$DEV_REGISTRY_PULL`, because it does not resolve cluster names.
+
+The namespace has no registry, and the project containers have no `DEV_REGISTRY_PUSH` and `DEV_REGISTRY_PULL`. The daemon of the node stores the dev image as `dev-<namespace>:<tag>` (e.g. `dev-tkendrick:c98a7f7`):
+
+- `dev image build` builds the dev image in the daemon of the node. The daemon keeps its build cache between builds.
+- The pods run the dev image with pull policy `Never`. If the node does not have the image, `dev` reports it and stops waiting for the pod.
+- `dev image prune` removes the older dev images of the namespace from the node. The daemon refuses to remove an image that a container uses. The prune leaves the build cache of the daemon, because other namespaces and the Mac share it.
+- `dev namespace destroy` removes all dev images of the namespace from the node.
+
+To reach the daemon of the node, `dev` starts a relay pod (`dev-docker-relay`) on the node, and forwards a port of `127.0.0.1` on the local machine to it. While the command runs, local processes can use the Docker API of the node on that port, without authentication.
+
+A change between `host` and another engine changes where the dev image lives. The setup forgets the image tag, and removes the dev images from the node when the namespace leaves `host`. Run `dev image build` after the change.
 
 Bind mounts resolve paths on the node, not in the project container. `$PWD` in a project container is a path under the home directory, and Colima mounts the home directory of the Mac at the same path. A bind mount of `$PWD` therefore mounts a directory of the Mac:
 
@@ -900,6 +910,8 @@ Both commands remove the SSH host entries of the projects. `dev namespace reset`
 `dev namespace reset` and `dev namespace destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 
 ## Images
+
+This section applies to the `buildkit` and `docker` engines. With the `host` engine, the namespace has no registry. See [The `host` engine](#the-host-engine).
 
 Each namespace has an image registry. The registry runs on the network of the node. The node pulls from it on `localhost`, without registry configuration.
 
