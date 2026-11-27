@@ -209,10 +209,9 @@ cmd_project_status() {
   with_indented_stderr call_with_lines endpoint_exec "$endpoint" scan-project "$(endpoint_root "$endpoint")" \
     -- checkout_vcs_args "$definition" >"$engine_dir/left.scan" || die "cannot scan $label"
   : >"$engine_dir/right.scan"
-  engine_join_scans "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/differences"
-  engine_resolve_project_rules "$engine_dir/differences" "$files" >"$engine_dir/resolved"
-  engine_join_rules "$engine_dir/resolved" "$engine_dir/differences" \
-    | LC_ALL=C awk -v RS="$RS" -v FS="$US" '$2 == "none" { printf "%s%s%s%s%s%s-%s", $1, FS, $4, FS, $5, FS, RS }' \
+  engine_join_names "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/paths"
+  engine_resolve_project_rules "$engine_dir/paths" "$files" \
+    | LC_ALL=C awk -v RS="$RS" -v FS="$US" '$2 == "none" { printf "%s%s%s%s-%s-%s", $1, FS, $4, FS, FS, RS }' \
     >"$engine_dir/unmatched"
   section_items "$(engine_print_unmatched single-side)"
   section_header Handoff

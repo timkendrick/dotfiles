@@ -218,3 +218,34 @@ test_engine_project_rules_group_paths_by_worktree() {
   assert_eq "project/a/f7|right|$STRATEGIES_PATH/right|project/a" "$(grep '^project/a/f7|' <<<"$resolved")"
   assert_eq "notes/f7|left|$STRATEGIES_PATH/left|" "$(grep '^notes/f7|' <<<"$resolved")"
 }
+
+# shellcheck disable=SC2329
+test_engine_reads_only_files_that_exclude_rules_do_not_match() {
+  write_file left/notes/a.md a
+  write_file right/notes/a.md b
+  write_file left/scratch/big x
+  write_file right/scratch/big y
+  write_file left/tmp/out.csv z
+  local left right
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  local real_endpoint_exec
+  real_endpoint_exec="$(declare -f endpoint_exec)"
+  eval "real_${real_endpoint_exec}"
+  endpoint_exec() {
+    local args=("$@")
+    [[ "${args[0]}" != --stdin ]] || args=("${args[@]:1}")
+    if [[ "${args[1]}" == records ]]; then
+      tee -a records-input | real_endpoint_exec "$@"
+    else
+      real_endpoint_exec "$@"
+    fi
+  }
+  engine_run merge "$left" "$right" project $'notes/** left\nscratch/** exclude' >/dev/null 2>&1
+  local requested
+  requested="$(tr "$RS" '\n' <records-input | LC_ALL=C sort -u)"
+  assert_eq "notes/a.md
+tmp/out.csv" "$requested"
+  assert_eq "notes/a.md left merged none write" "$(engine_actions)"
+  assert_contains "$(engine_print_plan merge)" "tmp/out.csv"
+}

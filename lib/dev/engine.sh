@@ -44,24 +44,36 @@ human_size() {
   }'
 }
 
-# Join two scans: write the worktree records ("<checkout> US <worktree> RS") to the worktrees
-# file, and print one record for each path whose content differs:
-# "<path> US <left type> US <left mode> US <left size> US <left hash> US <right type> US ... RS"
-# A missing side has "-" in all four fields.
-engine_join_scans() {
+# Join the path scans of two sides: write the worktree records ("<checkout> US <worktree> RS") to the
+# worktrees file, and print the paths of both sides as "<path> RS" records
+engine_join_names() {
   local left_scan="$1"
   local right_scan="$2"
-  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v left="$left_scan" -v worktrees="$engine_dir/worktrees" '
+  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v worktrees="$engine_dir/worktrees" '
+    $1 == "W" {
+      key = $2 FS $3
+      if (!(key in seen_worktree)) {
+        seen_worktree[key] = 1
+        printf "%s%s", key, RS >worktrees
+      }
+      next
+    }
+    $1 == "P" && !($2 in seen_path) {
+      seen_path[$2] = 1
+      printf "%s%s", $2, RS
+    }
+  ' "$left_scan" "$right_scan" | sort_records
+}
+
+# Join the file records of two sides, and print one record for each path whose content differs:
+# "<path> US <left type> US <left mode> US <left size> US <left hash> US <right type> US ... RS"
+# A missing side has "-" in all four fields.
+engine_join_records() {
+  local left_records="$1"
+  local right_records="$2"
+  LC_ALL=C awk -v RS="$RS" -v FS="$US" -v left="$left_records" '
     {
       side = (FILENAME == left) ? "l" : "r"
-      if ($1 == "W") {
-        key = $2 FS $3
-        if (!(key in seen_worktree)) {
-          seen_worktree[key] = 1
-          printf "%s%s", key, RS >worktrees
-        }
-        next
-      }
       if ($1 != "F") next
       data[side, $6] = $2 FS $3 FS $4 FS $5
       type[side, $6] = $2
@@ -75,7 +87,7 @@ engine_join_scans() {
         printf "%s%s%s%s%s%s", path, FS, ((("l", path) in data) ? data["l", path] : missing), FS, ((("r", path) in data) ? data["r", path] : missing), RS
       }
     }
-  ' "$left_scan" "$right_scan" | sort_records
+  ' "$left_records" "$right_records" | sort_records
 }
 
 # Print the paths of difference records
@@ -580,8 +592,8 @@ engine_run() {
       || die "cannot scan $(endpoint_label "$left_endpoint")"
     with_indented_stderr endpoint_exec "$right_endpoint" scan-state "$(endpoint_root "$right_endpoint")" ${dirs[@]+"${dirs[@]}"} >"$engine_dir/right.scan" \
       || die "cannot scan $(endpoint_label "$right_endpoint")"
-    engine_join_scans "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/differences"
-    engine_resolve_state_rules "$engine_dir/differences" >"$engine_dir/resolved"
+    engine_join_names "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/paths"
+    engine_resolve_state_rules "$engine_dir/paths" >"$engine_dir/resolved"
   else
     local files_rules="$1"
     shift
@@ -591,11 +603,25 @@ engine_run() {
       || die "cannot scan $(endpoint_label "$left_endpoint")"
     with_indented_stderr endpoint_exec "$right_endpoint" scan-project "$(endpoint_root "$right_endpoint")" "$@" >"$engine_dir/right.scan" \
       || die "cannot scan $(endpoint_label "$right_endpoint")"
-    engine_join_scans "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/differences"
-    engine_resolve_project_rules "$engine_dir/differences" "$files_rules" >"$engine_dir/resolved"
+    engine_join_names "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/paths"
+    engine_resolve_project_rules "$engine_dir/paths" "$files_rules" >"$engine_dir/resolved"
   fi
+  engine_read_records "$left_endpoint" >"$engine_dir/left.records"
+  engine_read_records "$right_endpoint" >"$engine_dir/right.records"
+  engine_join_records "$engine_dir/left.records" "$engine_dir/right.records" >"$engine_dir/differences"
   engine_join_rules "$engine_dir/resolved" "$engine_dir/differences" >"$engine_dir/ruled"
   engine_plan "$mode" "$left_endpoint" "$right_endpoint" "$engine_dir/ruled"
+}
+
+# Print the file records of an endpoint for the resolved paths that an exclude rule does not match
+# dev does not read the content of the excluded files.
+engine_read_records() {
+  local endpoint="$1"
+  LC_ALL=C awk -v RS="$RS" -v FS="$US" '$2 != "exclude" { printf "%s%s", $1, RS }' "$engine_dir/resolved" \
+    >"$engine_dir/hashed-paths"
+  [[ -s "$engine_dir/hashed-paths" ]] || return 0
+  with_indented_stderr endpoint_exec --stdin "$endpoint" records "$(endpoint_root "$endpoint")" <"$engine_dir/hashed-paths" \
+    || die "cannot read the files of $(endpoint_label "$endpoint")"
 }
 
 # Apply the plan of the last engine_run to both endpoints

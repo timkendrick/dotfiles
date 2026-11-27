@@ -63,6 +63,7 @@ setup_project_status() {
 test_report_status_ready() {
   setup_project_status
   write_file root/notes/a.md a
+  write_file root/tmp/out.csv x
   local output
   output="$(cmd_project_status demo 2>/dev/null)"
   assert_eq "State:
@@ -72,9 +73,25 @@ Ephemeral files (relative to /home/tk):
 Checkouts:
   No issues
 Untracked files (no project sync rules):
-  None
+  tmp/out.csv                                  untracked
 Handoff:
   Ready from ctx/ns" "$output"
+}
+
+# shellcheck disable=SC2329
+test_report_status_reads_no_file_content() {
+  setup_project_status
+  write_file root/tmp/out.csv x
+  local real_endpoint_exec
+  real_endpoint_exec="$(declare -f endpoint_exec)"
+  eval "real_${real_endpoint_exec}"
+  endpoint_exec() {
+    printf '%s\n' "$*" >>calls
+    real_endpoint_exec "$@"
+  }
+  cmd_project_status demo >/dev/null 2>&1
+  assert_not_contains "$(cat calls)" " records "
+  assert_contains "$(cat calls)" " scan-project "
 }
 
 test_report_status_blocked() {

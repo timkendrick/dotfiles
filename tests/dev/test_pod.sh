@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Tests of the pod script, run on local endpoints
 
-# Print the file records of a scan as "<type>|<path>" lines, sorted
+# Print the records of a scan as "P|<path>" and "W|<checkout>|<worktree>" lines, sorted
 scan_summary() {
-  show_records | awk -F'|' '$1 == "F" { print $2 "|" $6 } $1 == "W" { print "W|" $2 "|" $3 }' | LC_ALL=C sort
+  show_records | grep . | LC_ALL=C sort
 }
 
 test_pod_scan_state() {
@@ -14,16 +14,26 @@ test_pod_scan_state() {
   ln -s history root/zsh/link
   local endpoint
   endpoint="$(local_endpoint "$PWD/root")"
-  assert_eq "f|dev/sshd/key
-f|zsh/history
-l|zsh/link" "$(endpoint_exec "$endpoint" scan-state "$PWD/root" zsh dev missing | scan_summary)"
-  local history_hash link_hash
+  assert_eq "P|dev/sshd/key
+P|zsh/history
+P|zsh/link" "$(endpoint_exec "$endpoint" scan-state "$PWD/root" zsh dev missing | scan_summary)"
+}
+
+test_pod_records() {
+  mkdir -p root/zsh
+  echo history >root/zsh/history
+  ln -s history root/zsh/link
+  local endpoint history_hash link_hash records
+  endpoint="$(local_endpoint "$PWD/root")"
   history_hash="$(printf 'history\n' | sha256sum | cut -c1-64)"
   link_hash="$(printf 'history' | sha256sum | cut -c1-64)"
-  local records
-  records="$(endpoint_exec "$endpoint" scan-state "$PWD/root" zsh | show_records)"
+  records="$(printf 'zsh/history%szsh/link%smissing%s' "$RS" "$RS" "$RS" \
+    | endpoint_exec --stdin "$endpoint" records "$PWD/root" | show_records | grep . | LC_ALL=C sort)"
+  assert_eq 2 "$(grep -c . <<<"$records")"
   assert_contains "$records" "F|f|644|8|$history_hash|zsh/history"
-  assert_contains "$records" "|$link_hash|zsh/link"
+  assert_contains "$records" "|7|$link_hash|zsh/link"
+  assert_contains "$records" "F|l|"
+  assert_eq "" "$(endpoint_exec --stdin "$endpoint" records "$PWD/root" </dev/null)"
 }
 
 test_pod_scan_project_skips_tracked_files() {
@@ -40,11 +50,11 @@ test_pod_scan_project_skips_tracked_files() {
   echo wt >root/repo-wt/.env
   local endpoint
   endpoint="$(local_endpoint "$PWD/root")"
-  assert_eq "W|repo|repo
-W|repo|repo-wt
-f|notes/a.md
-f|repo-wt/.env
-f|repo/.env" "$(endpoint_exec "$endpoint" scan-project "$PWD/root" repo git | scan_summary)"
+  assert_eq "P|notes/a.md
+P|repo-wt/.env
+P|repo/.env
+W|repo|repo
+W|repo|repo-wt" "$(endpoint_exec "$endpoint" scan-project "$PWD/root" repo git | scan_summary)"
 }
 
 test_pod_worktrees_outside_root() {

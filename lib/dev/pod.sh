@@ -54,10 +54,12 @@ Commands:
                                 changed worktrees as "<worktree> RS".
   run-hooks <root> <trigger> <project-hook> [<worktree> <command>]...
                                 Run each command in its worktree, then the project hook in <root>
-  scan-state <root> <dir>...    Print the files below the given directories
+  scan-state <root> <dir>...    Print the paths of the files below the given directories
   scan-project <root> [<checkout> <vcs>]...
-                                Print the files of the project root that no checkout tracks, and
-                                the worktrees
+                                Print the paths of the files of the project root that no checkout
+                                tracks, and the worktrees
+  records <root>                Read paths as RS-terminated records on stdin, and print the file
+                                records of the paths that exist
   read <root>                   Read paths as RS-terminated records on stdin, and write a tar
                                 archive of these files to stdout
   write <root>                  Extract a tar archive from stdin
@@ -67,10 +69,10 @@ Commands:
                                 below the excluded absolute paths
   -h, --help                    Show this help message and exit
 
-File records of scan-state and scan-project are
+scan-state and scan-project print "P US <path> RS" records for files and symlinks. scan-project
+also prints "W US <checkout> US <worktree> RS" records. File records of records are
 "F US <type> US <mode> US <size> US <hash> US <path> RS", where <type> is "f" or "l", and <hash> is
-the SHA-256 of the file content or of the symlink target. scan-project also prints
-"W US <checkout> US <worktree> RS" records.
+the SHA-256 of the file content or of the symlink target.
 EOF
 }
 
@@ -482,7 +484,22 @@ cmd_scan_state() {
   done
   [[ ${#dirs[@]} -gt 0 ]] || return 0
   (cd "$root" && check_separators "${dirs[@]}")
-  (cd "$root" && find "${dirs[@]}" \( -type f -o -type l \) -print0) | print_file_records "$root"
+  (cd "$root" && find "${dirs[@]}" \( -type f -o -type l \) -print0) | print_path_records
+}
+
+# Print "P US <path> RS" records for NUL-terminated paths on stdin, without a leading "./"
+print_path_records() {
+  tr '\0' "$RS" | LC_ALL=C awk -v RS="$RS" -v US="$US" '{ sub(/^\.\//, ""); printf "P%s%s%s", US, $0, RS }'
+}
+
+cmd_records() {
+  local root="$1"
+  local path
+  while IFS= read -r -d "$RS" path; do
+    if [[ -e "$root/$path" || -L "$root/$path" ]]; then
+      printf './%s\0' "$path"
+    fi
+  done | print_file_records "$root"
 }
 
 cmd_scan_project() {
@@ -528,10 +545,10 @@ cmd_scan_project() {
   (
     cd "$root"
     find . \( -name .git -o -name .jj \) -prune -o \( -type f -o -type l \) -print0
-  ) | tr '\0' "$RS" | LC_ALL=C awk -v RS="$RS" -v tracked="$tracked" '
+  ) | tr '\0' "$RS" | LC_ALL=C awk -v RS="$RS" -v US="$US" -v tracked="$tracked" '
     BEGIN { while ((getline line < tracked) > 0) known[line] = 1 }
-    { path = substr($0, 3); if (!(path in known)) printf "./%s%s", path, RS }
-  ' | tr "$RS" '\0' | print_file_records "$root"
+    { path = substr($0, 3); if (!(path in known)) printf "P%s%s%s", US, path, RS }
+  '
   rm -f "$tracked" "$worktrees"
 }
 
@@ -586,6 +603,7 @@ case "$command" in
   run-hooks) cmd_run_hooks "$@" ;;
   scan-state) cmd_scan_state "$@" ;;
   scan-project) cmd_scan_project "$@" ;;
+  records) cmd_records "$@" ;;
   read) cmd_read "$@" ;;
   write) cmd_write "$@" ;;
   delete) cmd_delete "$@" ;;

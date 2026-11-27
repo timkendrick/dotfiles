@@ -520,6 +520,13 @@ For each candidate file, dev compares the two replicas:
 
 An `exclude` rule skips its files without a warning. dev recognizes `exclude` by name, and does not read these files.
 
+A scan has two steps:
+
+1. Each side lists the paths of its candidate files. dev matches the rules against these paths.
+2. Each side hashes the files that no `exclude` rule matches. dev compares the hashes of the two sides.
+
+So a large excluded directory, such as build output, costs a directory listing but no file reads. `dev project status` stops after step 1: it reads no file content.
+
 There is no common base state. dev cannot tell "deleted on one side" from "never existed on the other side". The strategies decide how to treat a missing side.
 
 dev reads the files that a strategy needs into a private temporary directory on the local machine (mode 700), and deletes it when the command exits. It writes the result to each side whose content differs from the result.
