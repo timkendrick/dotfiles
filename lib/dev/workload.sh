@@ -77,25 +77,43 @@ project_env_secrets() {
   } | awk '!seen[$0]++'
 }
 
+# Exit with an error if a project state directory is also a persisted directory of the namespace
+# state, because both mount at ~/.local/state/<name>
+# Usage: check_project_state_names <project-state-names-json> <namespace-state-dir>...
+check_project_state_names() {
+  local project_state_names="$1"
+  shift
+  local dir
+  for dir in "$@"; do
+    if jq --exit-status --arg dir "$dir" 'index($dir) != null' <<<"$project_state_names" >/dev/null; then
+      die "state: $dir is a namespace state directory (config/dev/state/$dir): remove it from the project config or from the namespace state config"
+    fi
+  done
+}
+
 # Print the pod spec of a project as JSON
-# Usage: project_pod_spec <name> workspace|helper [<definition>]
-# The definition defaults to the stored project definition. The workspace variant has the sidecar of
-# the engine in the namespace settings. The helper variant has no engine sidecar, no cache volume and
-# no state volume. It registers the dotfiles configuration, and then waits.
+# Usage: project_pod_spec <name> workspace|helper [<definition>] [<project-state-names>]
+# The definition and the JSON list of project state names default to the stored project config. The
+# workspace variant has the sidecar of the engine in the namespace settings. The helper variant has
+# no engine sidecar, no cache volume and no namespace state volume. It registers the dotfiles
+# configuration, and then waits.
 project_pod_spec() {
   local name="$1"
   local variant="$2"
   local definition="${3:-$(project_definition "$name")}"
+  local project_state_names="${4:-$(project_state_names "$name")}"
   local home root
   home="$(user_home)"
   root="$(project_root "$name")"
-  local state_dirs=()
+  local namespace_state_dirs=() state_dirs=()
+  local dir
+  for dir in $(persisted_state_dirs); do
+    namespace_state_dirs+=("$dir")
+  done
+  check_project_state_names "$project_state_names" ${namespace_state_dirs[@]+"${namespace_state_dirs[@]}"}
   local engine=""
   if [[ "$variant" == workspace ]]; then
-    local dir
-    for dir in $(persisted_state_dirs); do
-      state_dirs+=("$dir")
-    done
+    state_dirs=(${namespace_state_dirs[@]+"${namespace_state_dirs[@]}"})
     engine="$(setting engine)"
     case "$engine" in
       buildkit|docker|host) ;;
@@ -117,6 +135,10 @@ project_pod_spec() {
     --arg push_host "$(registry_push_host)" \
     --arg pull_host "$(registry_pull_host)" \
     --arg claim "$(project_resource "$name")" \
+    --arg volume_mount "$PROJECT_VOLUME_MOUNT" \
+    --arg files_subpath "$PROJECT_FILES_SUBPATH" \
+    --arg state_subpath "$PROJECT_STATE_SUBPATH" \
+    --argjson project_state_names "$project_state_names" \
     --arg ssh_identity_secret "$(project_ssh_identity_secret "$name")" \
     --arg ssh_authorized_keys_secret "$(project_ssh_authorized_keys_secret "$name")" \
     --arg state_claim "$STATE_PVC" \
@@ -140,7 +162,8 @@ project_pod_spec() {
     };
     def without($names): map(select(.name as $name | $names | index($name) | not));
     def set_env($name; $value): .env |= map(if .name == $name then .value = $value else . end);
-    ($variant == "workspace") as $workspace
+    ({name: "project", mountPath: $root, subPath: $files_subpath}) as $root_mount
+    | ($variant == "workspace") as $workspace
     | (engine_parts[$engine] // {containers: [], volumes: [], env: []}) as $active
     | (engine_parts | to_entries | map(select(.key != $engine) | .value)) as $unused_engines
     | (($unused_engines | map(.volumes[])) - $active.volumes) as $unused_volumes
@@ -154,27 +177,28 @@ project_pod_spec() {
         elif .name == "dockerd" then
           set_env("DEV_PROJECT_ROOT"; $root)
           | set_env("DEV_REGISTRY_PUSH"; $push_host)
-          | .volumeMounts += [{name: "project", mountPath: $root}]
+          | .volumeMounts += [$root_mount]
         elif .name == "docker-proxy" then
           set_env("DEV_PROJECT_ROOT"; $root)
-          | .volumeMounts += [{name: "project", mountPath: $root, readOnly: true}]
+          | .volumeMounts += [$root_mount + {readOnly: true}]
         else . end
       )
     | ($secrets | to_entries | map({index: .key, secret: .value})) as $env_secrets
     | .nodeSelector = {($node_label): $node}
     | .initContainers[0].image = $image
     | .initContainers[0].imagePullPolicy = $pull_policy
-    | .initContainers[0].command += [$root, ($home + "/.cache")]
-    | .initContainers[0].volumeMounts = [{name: "project", mountPath: $root}]
+    | .initContainers[0].command += (
+        [$volume_mount + "/" + $files_subpath]
+        + ($project_state_names | map($volume_mount + "/" + $state_subpath + "/" + .))
+      )
+    | .initContainers[0].volumeMounts = [{name: "project", mountPath: $volume_mount}]
     | if $workspace then
-        .initContainers[0].command += (["/mnt/dev-state"] + ($state_dirs | map("/mnt/dev-state/" + .)))
+        .initContainers[0].command += ([$home + "/.cache", "/mnt/dev-state"] + ($state_dirs | map("/mnt/dev-state/" + .)))
         | .initContainers[0].volumeMounts += [
             {name: "cache", mountPath: ($home + "/.cache")},
             {name: "state", mountPath: "/mnt/dev-state"}
           ]
-      else
-        .initContainers[0].command |= .[:-1]
-      end
+      else . end
     | .containers[0].image = $image
     | .containers[0].imagePullPolicy = $pull_policy
     | .containers[0].env += (
@@ -187,7 +211,12 @@ project_pod_spec() {
         {name: "DEV_PROJECT_ROOT", value: $root}
       ]
       + (($definition.env // {}) | to_entries | map({name: .key, value: (.value | expand_placeholders | expand_home)}))
-    | .containers[0].volumeMounts += [{name: "project", mountPath: $root}]
+    | .containers[0].volumeMounts += [$root_mount]
+      + ($project_state_names | map({
+          name: "project",
+          mountPath: ($home + "/.local/state/" + .),
+          subPath: ($state_subpath + "/" + .)
+        }))
       + ($env_secrets | map({name: "env-\(.index)", mountPath: ($env_mount_dir + "/" + .secret), readOnly: true}))
     | .volumes |= map(
         if .name == "ssh-identity" then .secret.secretName = $ssh_identity_secret
@@ -222,13 +251,14 @@ project_pod_labels() {
 }
 
 # Print the Deployment of a project as JSON
-# Usage: project_deployment <name> <replicas> [<definition>]
-# The definition defaults to the stored project definition.
+# Usage: project_deployment <name> <replicas> [<definition>] [<project-state-names>]
+# The definition and the JSON list of project state names default to the stored project config.
 project_deployment() {
   local name="$1"
   local replicas="$2"
   local definition="${3:-$(project_definition "$name")}"
-  project_pod_spec "$name" workspace "$definition" | jq \
+  local project_state_names="${4:-$(project_state_names "$name")}"
+  project_pod_spec "$name" workspace "$definition" "$project_state_names" | jq \
     --arg name "$(project_resource "$name")" \
     --argjson replicas "$replicas" \
     --argjson labels "$(project_pod_labels "$name" workspace)" \
@@ -272,17 +302,20 @@ apply_project_deployment() {
   project_deployment "$name" "$replicas" | kube apply --filename - >/dev/null
 }
 
-# Return 0 if a Deployment with a project definition replaces the running container of a project
+# Return 0 if a Deployment with a project definition and project state names replaces the running
+# container of a project
 # The check compares the pod template of the Deployment with the result of a server-side dry run.
+# Usage: deployment_change_restarts <name> <definition> <project-state-names>
 deployment_change_restarts() {
   local name="$1"
   local definition="$2"
+  local project_state_names="$3"
   project_running "$name" || return 1
   local replicas live planned
   replicas="$(project_replicas "$name")"
   [[ -n "$replicas" && "$replicas" != 0 ]] || return 1
   live="$(kube get deployment "$(project_resource "$name")" --output json | jq --sort-keys '.spec.template')"
-  planned="$(project_deployment "$name" "$replicas" "$definition" \
+  planned="$(project_deployment "$name" "$replicas" "$definition" "$project_state_names" \
     | kube apply --dry-run=server --filename - --output json | jq --sort-keys '.spec.template')"
   [[ "$live" != "$planned" ]]
 }

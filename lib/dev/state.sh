@@ -161,7 +161,8 @@ cmd_namespace_state_merge() {
   open_side_state_endpoint "$opt_left" left
   open_side_state_endpoint "$opt_right" right
   engine_run merge "$left" "$right" state
-  engine_print_plan merge
+  engine_print_plan
+  engine_print_total "$engine_dir"
   [[ "$engine_refused" == false ]] || die "the state merge refuses"
   [[ "$mode" == merge ]] || return 0
   engine_apply "$left" "$right"
@@ -174,7 +175,8 @@ cmd_namespace_state_handoff() {
   open_side_state_endpoint "$opt_from" source
   open_side_state_endpoint "$opt_to" target
   engine_run handoff "$source" "$target" state
-  engine_print_plan handoff
+  engine_print_plan
+  engine_print_total "$engine_dir"
   [[ "$engine_refused" == false ]] || die "the state handoff refuses"
   [[ "$opt_dry_run" == false ]] || return 0
   engine_apply "$source" "$target"

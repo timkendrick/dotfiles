@@ -5,7 +5,7 @@ The `dev` command runs the dotfiles in Linux containers in a Kubernetes cluster.
 - the same shell, editor and agent configuration as the Mac
 - the same `mise` tool versions as the Mac
 - the nvim plugins (at the `lazy-lock.json` versions), Mason packages and tree-sitter parsers, installed in the image
-- a persistent project volume, and persistent shared state such as shell history
+- a persistent project volume with the project files and the project state, and persistent shared state such as shell history
 - an SSH server, for terminal and VS Code Remote-SSH sessions
 - a container engine sidecar, for `docker` commands inside the dev container (see [Container engines](#container-engines))
 
@@ -16,7 +16,8 @@ Each user gets a namespace named after the user (e.g. `tkendrick`). Use `--names
 ## Concepts
 
 - **Project**: a named unit of work. It owns a volume, env vars, secrets, checkouts and a dev container.
-- **Project root**: the directory that holds the project volume, `~/projects/<name>`.
+- **Project root**: the directory that holds the project files, `~/projects/<name>`.
+- **Project state**: the subdirectories of `~/.local/state` that each project keeps on its own project volume, e.g. the nvim state.
 - **Project container**: the dev container of one project.
 - **Shared state**: personal files that all projects of a namespace share, e.g. shell history.
 - **State volume**: the volume that holds the shared state.
@@ -56,7 +57,8 @@ The home directory of a project container is part of the container filesystem: t
 
 | Location | Volume |
 | --- | --- |
-| `~/projects/<name>` | Project volume |
+| `~/projects/<name>` | Project volume, subdirectory `files` |
+| Project state directories in `~/.local/state` | Project volume, subdirectory `state/<name>` |
 | Persisted subdirectories of `~/.local/state` | State volume of the namespace |
 | `~/.cache` | Ephemeral volume. The cluster deletes it with the pod |
 
@@ -68,13 +70,14 @@ Each namespace has one state volume, `dev-state` (128Mi). Every project containe
 
 Persistence is opt-in, one tool directory at a time. The top-level directories of `config/dev/state/` in the dotfiles name the persisted subdirectories of `~/.local/state`. For each of them, the project container mounts the state volume subdirectory of the same name. Other subdirectories of `~/.local/state` reset on restart.
 
-Example: with `config/dev/state/zsh/` and `config/dev/state/ssh/`, the project container has this layout:
+Example: with `config/dev/state/zsh/` and `config/dev/state/ssh/`, and a project state entry for `nvim`, the project container has this layout:
 
 ```
 ~/.local/state/          container filesystem
 ~/.local/state/zsh/      state volume, subdirectory zsh
 ~/.local/state/ssh/      state volume, subdirectory ssh
-~/.local/state/nvim/     container filesystem (lost on restart)
+~/.local/state/nvim/     project volume, subdirectory state/nvim
+~/.local/state/mise/     container filesystem (lost on restart)
 ```
 
 A change to `config/dev/state/` takes effect when a project container next starts or restarts.
@@ -121,6 +124,41 @@ Worked example with the rules above, plus `nvim/*.log -> exclude`:
 | `nvim/lsp.log` | `nvim/*.log` | `exclude` |
 | `nvim/shada/main.shada` | None | Not merged. A warning if it differs |
 
+### Project state
+
+Project state keeps a subdirectory of `~/.local/state` on the project volume, so that each project has its own copy. Use it for tools whose state belongs to one project, or that damage their files when several containers write them. For example, nvim keeps command history, marks and swap files in `~/.local/state/nvim`.
+
+The `state` key of the project config lists the project state directories:
+
+```yaml
+state:
+  - name: nvim
+    files:
+      - pattern: /shada/**
+        strategy: left-else-right
+      - pattern: "*.log"
+        strategy: exclude
+  - name: mise
+```
+
+The project volume has two top-level directories:
+
+```
+<project volume>/
+  files/          mounted at ~/projects/<name>
+  state/nvim/     mounted at ~/.local/state/nvim
+  state/mise/     mounted at ~/.local/state/mise
+```
+
+- `name` is the name of the directory in `~/.local/state`. It has letters, digits, `.`, `_` and `-`.
+- `files` is an optional list of file rules. The sync commands use them to merge the project state of two replicas (see [Sync](#sync)).
+- The rules have the syntax of the project file rules (see [File rules](#file-rules)), and their paths are relative to the state directory. So `/shada/**` matches `~/.local/state/nvim/shada/main.shada`.
+- A state file that matches no rule is not synced. The sync commands list it under "Unmatched state files" if it differs.
+- A name must not be a namespace state directory, because both mount at `~/.local/state/<name>`. `dev project start` and `dev project restart` refuse such a config.
+- A change to the names restarts a running project container. A change to the rules applies at the next merge, handoff or backup.
+
+A rule that matches a directory applies to every file below it, and later rules cannot override it. So a `**` rule also matches `shada/`, and a later `/shada/**` rule matches nothing. Name the directories to exclude instead, e.g. `/swap/**`.
+
 ## Projects
 
 ### Project resources
@@ -130,7 +168,7 @@ Each project uses these resources, labeled `dev.project=<name>`:
 | Resource | Purpose |
 | --- | --- |
 | ConfigMap `dev-project-<name>` | Project config |
-| PersistentVolumeClaim `dev-project-<name>` | Project root |
+| PersistentVolumeClaim `dev-project-<name>` | Project root and project state |
 | Secret `dev-project-<name>-secrets` | Project secrets (see `dev project env`) |
 | Secret `dev-project-<name>-ssh-identity` | SSH key that the project containers use to connect to other hosts (see [SSH keys](#ssh-keys)) |
 | Secret `dev-project-<name>-ssh-authorized-keys` | Public keys that may log in to the project containers (see [SSH keys](#ssh-keys)) |
@@ -141,10 +179,11 @@ Project names have at most 30 characters: lowercase letters, digits and `-`. The
 
 ### Project config
 
-The project config is one YAML document with two keys:
+The project config is one YAML document with these keys:
 
 - `project`: the env vars, secrets, hooks and checkouts of the project.
 - `files`: the file rules for untracked files (see [File rules](#file-rules)).
+- `state` (optional): the project state directories and their file rules (see [Project state](#project-state)).
 
 `dev project show` prints the document, and `dev project edit` opens it in the editor. A project template has the same shape. The ConfigMap of the project stores the document in its `project.yaml` key.
 
@@ -169,6 +208,11 @@ files:
   # Keep the agent sessions of both sides
   - pattern: .pi/agent/sessions/**
     strategy: left-else-right
+state:
+  - name: nvim
+    files:
+      - pattern: /shada/**
+        strategy: left-else-right
 ```
 
 Fields of `project`:
@@ -191,7 +235,7 @@ The project container also gets these env vars:
 
 ### Project templates
 
-`dev project create --template <file>` seeds the project config from a template: a project config document. A missing `project` key becomes a project without env vars or checkouts. A missing `files` key becomes an empty rule list. `dev` copies the template as written, with its comments. Use `${PROJECT_DIR}` and `${PROJECT_NAME}` in `env` values, as in the project config. Without `--template`, the config has no env vars, checkouts or rules. Keep your templates in `config/dev/project-templates/`.
+`dev project create --template <file>` seeds the project config from a template: a project config document. A missing `project` key becomes a project without env vars or checkouts. A missing `files` key becomes an empty rule list. A missing `state` key means no project state directories. `dev` copies the template as written, with its comments. Use `${PROJECT_DIR}` and `${PROJECT_NAME}` in `env` values, as in the project config. Without `--template`, the config has no env vars, checkouts or rules. Keep your templates in `config/dev/project-templates/`.
 
 ### Project commands
 
@@ -213,13 +257,13 @@ dev project delete --project grfn [--keep-volume]
 - `create` generates the SSH identity of the project and prints its public key. It authorizes the public key of `--ssh-authorized-key`, or your default public key, for SSH logins. See [SSH keys](#ssh-keys).
 - `create` does not clone the checkouts of the template. It prints a `checkout sync` command for each of them. Add the public key to the git hosts before you run them.
 - `edit` validates the result. On an error, it reopens the editor with the errors at the top.
-- `edit` regenerates the project Deployment only if the `project` key changed. A change to the file rules applies at the next merge, handoff or backup.
-- If the change restarts the running project container, `edit` prints the difference and waits for Enter. Ctrl+C discards the change. `--yes` skips the wait. A change to `env` or `secrets` restarts the container. A change to `hooks` or `checkouts` does not.
+- `edit` regenerates the project Deployment only if the `project` key or the project state names changed. A change to the file rules or the state rules applies at the next merge, handoff or backup.
+- If the change restarts the running project container, `edit` prints the difference and waits for Enter. Ctrl+C discards the change. `--yes` skips the wait. A change to `env`, `secrets` or the project state names restarts the container. A change to `hooks` or `checkouts` does not.
 - `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev image build`.
 - `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
 - `stop` scales the Deployment to zero. The volume and the config remain.
 - `restart` replaces the container. It applies the current image, state config and settings.
-- A change to the `project` key restarts a running container. A stopped container uses the new config at the next `start`.
+- A change to the `project` key or the project state names restarts a running container. A stopped container uses the new config at the next `start`.
 - `delete` deletes the project resources and the SSH host entry. It prints the public key of the SSH identity, so that you can remove it from remote git hosts. It waits 10 seconds before it deletes the volume. Press Ctrl+C to abort, or use `--yes` to skip the wait. `--keep-volume` keeps the volume.
 
 ### Checkouts
@@ -518,7 +562,7 @@ For each candidate file, dev compares the two replicas:
 
 - Identical content on both sides: no action.
 - The file exists on one side only, or the content differs: dev applies the matching rule.
-- A differing file that matches no rule: dev skips it and lists it under "Untracked files (no project sync rules)", or "Unmatched files (no state rules)" for the state.
+- A differing file that matches no rule: dev skips it and lists it under "Untracked files (no project sync rules)", "Unmatched state files (no project state rules)" for the project state, or "Unmatched files (no state rules)" for the shared state.
 
 An `exclude` rule skips its files without a warning. dev recognizes `exclude` by name, and does not read these files.
 
@@ -539,7 +583,7 @@ dev reads the files that a strategy needs into a private temporary directory on 
 
 In a handoff, every matched rule uses the `left` strategy, except `exclude` rules. The source is the left side. So the target ends as a copy of the source for the matched files, and the plan lists every deletion on the target.
 
-The plan has the sections `Files` (each differing file with its strategy and action), the files that match no rule grouped by directory, `Refused` (only if there are refusals), and `Total` (the number and size of the files to write). A merge refuses if a strategy reports a conflict, or if two state rules of equal rank match one file. A diff then exits with a non-zero status.
+The plan has the sections `Files` (each differing file with its strategy and action), the files that match no rule grouped by directory, `Refused` (only if there are refusals), and `Total` (the number and size of the files to write). The plan of a project also has a `State` section for the project state, with its own unmatched files and refusals, before `Total`. A refusal in either section stops the command before it writes anything. A merge refuses if a strategy reports a conflict, or if two state rules of equal rank match one file. A diff then exits with a non-zero status.
 
 ### State commands
 
@@ -557,7 +601,7 @@ State commands run in a helper pod that mounts the state volume. They do not req
 
 - History moves through the VCS remote only. No sync copies VCS internals (`.git`, `.jj`).
 - A handoff source must be clean and pushed. The handoff checks this and refuses otherwise. It does not push.
-- Untracked files sync only if a file rule matches them.
+- Untracked files sync only if a file rule matches them. Project state files sync only if a state rule matches them.
 - A sync reports every differing file that it does not sync.
 - Project handoff and project merge refuse if the project container of either side runs. Stop it with `dev project stop`.
 - Every edge case refuses by default. `--allow <kind>` overrides one kind of refusal.
@@ -636,17 +680,18 @@ Prefer narrow rules that name directories or files. A broad rule such as `**` al
 
 ```bash
 dev project status --project grfn [--side <side>]
-dev project diff --project grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
-dev project merge --project grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>]
+dev project diff --project grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>] [--state-strategy <s>]
+dev project merge --project grfn --left colima-k8s --right fortress-dev [--config-strategy <s>] [--files-strategy <s>] [--state-strategy <s>]
 dev project handoff --project grfn --from colima-k8s --to fortress-dev [--dry-run] [--allow <kind>[,<kind>...]]
 ```
 
 `status` checks whether a handoff from one replica would succeed. It prints these sections:
 
 - `State`: `Running` or `Stopped`.
-- `Ephemeral files`: the files in the home directory that a stop or restart loses. These are files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories. The list holds only files that changed after the container setup. Use it to find tools to persist.
+- `Ephemeral files`: the files in the home directory that a stop or restart loses. These are files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories and the project state directories. The list holds only files that changed after the container setup. Use it to find tools to persist.
 - `Checkouts`: the adapter findings and the worktrees outside the project root.
 - `Untracked files (no project sync rules)`: the untracked files that match no rule.
+- `Unmatched state files (no project state rules)`: the project state files that match no rule.
 - `Handoff`: `Ready from <side>`, or `Blocked from <side>` with each reason. A running container blocks a handoff.
 
 `status` exits with status 0 when it can report, also if a handoff is blocked.
@@ -659,7 +704,7 @@ Example output of `status` for a running project container:
 State:
   Running
 Ephemeral files (relative to /Users/tkendrick):
-  .local/state/nvim/                           12 files
+  .local/state/mise/                           3 files
   .config/gh/hosts.yml
 Checkouts:
     Fetching from Git remotes: origin
@@ -667,6 +712,8 @@ Checkouts:
   No issues
 Untracked files (no project sync rules):
   tmp/out.csv                                  untracked
+Unmatched state files (no project state rules):
+  nvim/sidekick/                               2 files differ
 Handoff:
   Blocked from colima-k8s/tkendrick
     running              the container is running: run "dev project stop --project grfn"
@@ -688,16 +735,22 @@ Files:
   .pi/agent/sessions/a.jsonl                   left-else-right      write to right
 Untracked files (no project sync rules):
   None
+State:
+    Scanning colima-k8s/tkendrick and fortress-dev/tkendrick
+  nvim/shada/main.shada                        left-else-right      write to right
+Unmatched state files (no project state rules):
+  None
 Total:
-  1 file to sync, 4.0 KB
+  2 files to sync, 36.0 KB
 ```
 
-`merge` reconciles the project config and the untracked files of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
+`merge` reconciles the project config, the untracked files and the project state of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse.
 
-The two keys of the project config are resolved first:
+The keys of the project config are resolved first:
 
 - Identical keys: dev uses them.
-- A differing key: the merge refuses and prints the difference, unless the flag of the key names a strategy. `--config-strategy` resolves `project`, and `--files-strategy` resolves `files`.
+- A differing key: the merge refuses and prints the difference, unless the flag of the key names a strategy. `--config-strategy` resolves `project`, `--files-strategy` resolves `files`, and `--state-strategy` resolves `state`.
+- A missing `state` key counts as an empty list. The result has a `state` key if either side has one.
 - dev validates the result, and writes it to both sides.
 
 The strategies work on lines of text. `--config-strategy` receives the `project` key as YAML. `--files-strategy` receives one line per rule:
@@ -712,9 +765,20 @@ grfn/.env left
 - A comment on the same line as a field of the rule becomes `# <comment>` at the end of the rule line.
 - A comment after the last rule becomes a `#` line after the last rule line.
 
-dev turns the result back into a rule list with the same comment placement. `concat-dedupe-*` strategies drop duplicate lines, comment lines included. So a rule of the right side can lose a comment that equals a comment of the left side.
+`--state-strategy` receives one line per state rule, `<name> <pattern> <strategy>`, and a line `<name>` for an entry without rules:
 
-A merge that resolves a differing key rebuilds the document from the resolved keys. The rebuilt document gets the comments of the left document: the comment at the top, and the comments on the `project` and `files` keys.
+```
+# Command history
+nvim /shada/** left-else-right
+nvim *.log exclude
+mise
+```
+
+dev turns the result back into a rule list with the same comment placement. For `state`, the entries keep the order of their first lines, and the lines of one name become the rules of one entry. A comment above the first line of an entry becomes the comment of the entry. `concat-dedupe-*` strategies drop duplicate lines, comment lines included. So a rule of the right side can lose a comment that equals a comment of the left side.
+
+A merge that resolves a differing key rebuilds the document from the resolved keys. The rebuilt document gets the comments of the left document: the comment at the top, and the comments on the `project`, `files` and `state` keys.
+
+A merge that changes the project state names updates the Deployments, and starts the helper pods again so that they mount the merged state directories.
 
 With "last matching rule wins", the order of concatenated rules matters. `concat-dedupe-left` places the left rules first, so the right rules win on overlapping patterns.
 
@@ -724,8 +788,8 @@ With "last matching rule wins", the order of concatenated rules matters. `concat
 2. Overwrite the target config, the target project Secret and the target SSH keys with the source versions. The same SSH identity then works on every cluster.
 3. Create the target volume if it is missing, with the size of the source volume.
 4. Restore each checkout on the target from the remote: clone it if it is missing, recreate missing worktrees, and move each worktree to its recorded commit.
-5. Sync the untracked files. Every matched rule uses `left`, except `exclude` rules.
-6. Run the sync hooks of the changed worktrees on the target.
+5. Sync the untracked files and the project state. Every matched rule uses `left`, except `exclude` rules.
+6. Run the sync hooks of the changed worktrees on the target. A change to the project state runs no hook.
 
 The target container stays stopped. `--dry-run` prints the checks and the file plan, and changes nothing. The file plan of a dry run uses the current checkouts of the target, so the real plan can differ.
 
@@ -737,7 +801,7 @@ dev project handoff --project grfn --from colima-k8s --to fortress-dev
 dev project start --project grfn --context fortress-dev
 ```
 
-Project handoff does not sync the shared state. Use `dev namespace state handoff` for that.
+Project handoff does not sync the shared state of the namespace. Use `dev namespace state handoff` for that.
 
 ### Override flags
 
@@ -754,7 +818,7 @@ With `--allow unpushed`, the restore moves a git branch to its remote-tracking b
 
 ### Helper pods
 
-A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It has no engine sidecar, no cache volume and no state volume, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
+A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It also mounts the project state directories. It has no engine sidecar, no cache volume and no state volume of the namespace, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
 
 `status`, `diff` and the checkout commands run in the project container if it runs, and in a helper pod otherwise.
 
@@ -790,19 +854,20 @@ A project backup holds a snapshot of one stopped project replica:
 - the size of the project volume
 - the worktree state of each checkout
 - the untracked files that the file rules match, except `exclude` rules
+- the project state files that the state rules match, except `exclude` rules
 
 ```bash
 dev project backup create --project grfn [<file>]
 dev project backup restore --project grfn <file>
 ```
 
-A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`).
+A project backup does not hold the checkouts. They must be pushed: `create` runs the source checks of a handoff and accepts `--allow`. `restore` performs the target half of a handoff with the backup as the source: it restores the checkouts from the remote and copies the files and the project state. It runs the sync hooks with `DEV_HOOK_TRIGGER=restore`. If the project exists, `restore` runs the target checks of a handoff and waits 10 seconds for Ctrl+C (skip the wait with `--yes`).
 
 `restore` refuses to restore a backup under another project name, because the new project shares the SSH identity and the project Secret of the original project. Use `--allow rename` to restore it anyway. Rotate the identity afterwards with `dev project ssh-identity rotate`.
 
 `create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
 
-The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests` and a `files/` directory.
+The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests`, a `files/` directory and a `state/` directory.
 
 ## Namespace setup
 
@@ -849,7 +914,7 @@ The `buildkit` and `docker` sidecars run privileged. The difference is the API t
 With the `docker` engine:
 
 - The project container reaches the daemon through the socket in `DOCKER_HOST`.
-- The daemon sees the project volume at the same path as the project container. Bind mounts of project files work, for example `docker run -v "$PWD:/src" ...`.
+- The daemon sees the project root at the same path as the project container. Bind mounts of project files work, for example `docker run -v "$PWD:/src" ...`.
 - Containers share the network of the pod. A port that `docker run -p 8080:80` publishes is reachable on `localhost:8080` in the project container, and through `dev project port-forward`.
 - The daemon pushes to and pulls from the registry over plain HTTP.
 - Containers and build steps get the MTU of the pod network and the DNS options of the pod.

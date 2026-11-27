@@ -222,13 +222,21 @@ cmd_project_backup_create() {
     '{formatVersion: $version, kind: "project", project: $project, namespace: $namespace, context: $context, createdAt: $created, storage: $size}' \
     >"$archive_dir/manifest.json"
 
-  local snapshot
+  mkdir -p "$archive_dir/state"
+  local snapshot state_snapshot files_engine
   snapshot="$(local_endpoint "$archive_dir/files")"
+  state_snapshot="$(local_endpoint "$archive_dir/state")"
   call_with_lines engine_run handoff "$source_endpoint" "$snapshot" project "$source_files" \
     -- checkout_vcs_args "$source_definition"
-  engine_print_plan handoff
+  engine_print_plan
+  files_engine="$engine_dir"
+  engine_run handoff "$(project_state_endpoint "$source_endpoint")" "$state_snapshot" project-state "$source_state"
+  engine_print_plan
+  engine_print_total "$files_engine" "$engine_dir"
+  engine_apply_side right "$state_snapshot"
+  engine_dir="$files_engine"
   engine_apply_side right "$snapshot"
-  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml secret.json ssh-identity.json ssh-authorized-keys.json manifests files
+  write_backup_archive "$archive_dir" "$path" manifest.json project.yaml secret.json ssh-identity.json ssh-authorized-keys.json manifests files state
 }
 
 # Refuse a restore under another name than the project name in the backup
@@ -256,7 +264,7 @@ cmd_project_backup_restore() {
   done
   jq --exit-status 'has("id") and has("id.pub")' "$archive_dir/ssh-identity.json" >/dev/null \
     || die "$path has no SSH identity"
-  mkdir -p "$archive_dir/files"
+  mkdir -p "$archive_dir/files" "$archive_dir/state"
   read_source_document "$(cat "$archive_dir/project.yaml")" "$name in $path"
   source_secret="$(cat "$archive_dir/secret.json")"
   source_ssh_identity="$(cat "$archive_dir/ssh-identity.json")"
@@ -271,6 +279,6 @@ cmd_project_backup_restore() {
     confirm_deletion "This will replace the config, the secret and the synced files of project $name in namespace $namespace"
   fi
   engine_left_plain=true
-  write_project_target "$name" "$(local_endpoint "$archive_dir/files")" restore
+  write_project_target "$name" "$(local_endpoint "$archive_dir/files")" "$(local_endpoint "$archive_dir/state")" restore
   log "Restored project $name from $path"
 }

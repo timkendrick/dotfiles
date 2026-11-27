@@ -13,7 +13,7 @@
 engine_dir=""
 # Set to true when the plan has a refusal
 engine_refused=false
-# Kind of entity of the current run: project or state
+# Kind of entity of the current run: project, project-state or state
 engine_kind=""
 # Set to true to scan the left endpoint of a project without checkouts: all its files are candidates.
 # A project backup holds only untracked files, so its restore uses this.
@@ -192,20 +192,15 @@ engine_resolve_project_rules() {
     }
   '
 
-  local repo="$engine_dir/rules-repo"
-  if [[ ! -d "$repo" ]]; then
-    git init --quiet "$repo"
-    git -C "$repo" config core.ignorecase false
-  fi
   local index strategies_file="$engine_dir/rule-strategies"
   for ((index = 0; index < ${#strategies[@]}; index++)); do
     printf '%s%s' "${strategies[$index]}" "$RS"
   done >"$strategies_file"
-  local paths_file boundary eligible status
+  local paths_file boundary eligible exclude_file="$engine_dir/rule-patterns"
   for paths_file in "$groups"/*.paths; do
     [[ -e "$paths_file" ]] || continue
     IFS= read -r -d "$RS" boundary <"${paths_file%.paths}.boundary" || true
-    : >"$repo/.git/info/exclude"
+    : >"$exclude_file"
     for ((index = 0; index < ${#patterns[@]}; index++)); do
       pattern="${patterns[$index]}"
       eligible=true
@@ -213,31 +208,73 @@ engine_resolve_project_rules() {
         pattern_reaches_worktree "$pattern" "$boundary" || eligible=false
       fi
       if [[ "$eligible" == true ]]; then
-        printf '%s\n' "$pattern" >>"$repo/.git/info/exclude"
+        printf '%s\n' "$pattern" >>"$exclude_file"
       else
-        echo >>"$repo/.git/info/exclude"
+        echo >>"$exclude_file"
       fi
     done
-    status=0
-    tr "$RS" '\0' <"$paths_file" \
-      | git -C "$repo" -c core.excludesFile=/dev/null check-ignore --no-index --verbose -z --non-matching --stdin \
-      >"$engine_dir/check-ignore" || status=$?
-    [[ "$status" -le 1 ]] || die "cannot match the file rules"
-    # Each result has the fields <source> <line number> <pattern> <path>. The line number is empty
-    # if no rule matches.
-    tr '\0' "$RS" <"$engine_dir/check-ignore" | LC_ALL=C awk -v RS="$RS" -v FS="$US" -v OFS="$US" \
-      -v strategies="$strategies_file" -v boundary="$boundary" -v strategies_path="$STRATEGIES_PATH" '
-      BEGIN {
-        while ((getline strategy < strategies) > 0) strategy_of[++count] = strategy
-      }
-      {
-        field = (NR - 1) % 4
-        if (field == 1) line_number = $0
-        if (field != 3) next
-        if (line_number == "") printf "%s%s%s%s%s%s%s%s", $0, OFS, "none", OFS, "", OFS, boundary, RS
-        else printf "%s%s%s%s%s%s%s%s", $0, OFS, strategy_of[line_number], OFS, strategies_path "/" strategy_of[line_number], OFS, boundary, RS
-      }
-    '
+    engine_match_ignore_rules "$exclude_file" "$strategies_file" "$paths_file" "$boundary" ""
+  done
+}
+
+# Match paths against gitignore rules, and print "<path> US <strategy> US <executable> US <boundary> RS"
+# for each path. The last matching rule wins. Line <n> of the patterns file is the pattern of the rule
+# with record <n> in the strategies file. An empty line is a rule that matches nothing.
+# The rules match the paths without the prefix.
+# Usage: engine_match_ignore_rules <patterns-file> <strategies-file> <paths-file> <boundary> <prefix>
+engine_match_ignore_rules() {
+  local patterns_file="$1"
+  local strategies_file="$2"
+  local paths_file="$3"
+  local boundary="$4"
+  local prefix="$5"
+  local repo="$engine_dir/rules-repo"
+  if [[ ! -d "$repo" ]]; then
+    git init --quiet "$repo"
+    git -C "$repo" config core.ignorecase false
+  fi
+  cp "$patterns_file" "$repo/.git/info/exclude"
+  local status=0
+  LC_ALL=C awk -v RS="$RS" -v prefix="$prefix" '{ printf "%s%s", substr($0, length(prefix) + 1), RS }' "$paths_file" \
+    | tr "$RS" '\0' \
+    | git -C "$repo" -c core.excludesFile=/dev/null check-ignore --no-index --verbose -z --non-matching --stdin \
+    >"$engine_dir/check-ignore" || status=$?
+  [[ "$status" -le 1 ]] || die "cannot match the file rules"
+  # Each result has the fields <source> <line number> <pattern> <path>. The line number is empty
+  # if no rule matches.
+  tr '\0' "$RS" <"$engine_dir/check-ignore" | LC_ALL=C awk -v RS="$RS" -v FS="$US" -v OFS="$US" \
+    -v strategies="$strategies_file" -v boundary="$boundary" -v prefix="$prefix" -v strategies_path="$STRATEGIES_PATH" '
+    BEGIN {
+      while ((getline strategy < strategies) > 0) strategy_of[++count] = strategy
+    }
+    {
+      field = (NR - 1) % 4
+      if (field == 1) line_number = $0
+      if (field != 3) next
+      if (line_number == "") printf "%s%s%s%s%s%s%s%s", prefix $0, OFS, "none", OFS, "", OFS, boundary, RS
+      else printf "%s%s%s%s%s%s%s%s", prefix $0, OFS, strategy_of[line_number], OFS, strategies_path "/" strategy_of[line_number], OFS, boundary, RS
+    }
+  '
+}
+
+# Print "<path> US <strategy> US <executable> US <boundary> RS" for each differing path, with the
+# rules of the project state entries, given as the JSON list of the "state" key. The boundary is
+# the state directory: the first component of the path. The rules of an entry match the paths
+# relative to its directory.
+engine_resolve_project_state_rules() {
+  local differences="$1"
+  local state="$2"
+  local names name
+  names="$(jq --raw-output '.[].name' <<<"$state")"
+  local paths_file="$engine_dir/state-paths" patterns_file="$engine_dir/rule-patterns" strategies_file="$engine_dir/rule-strategies"
+  for name in $names; do
+    record_paths "$differences" | LC_ALL=C awk -v RS="$RS" -v prefix="$name/" \
+      'index($0, prefix) == 1 { printf "%s%s", $0, RS }' >"$paths_file"
+    [[ -s "$paths_file" ]] || continue
+    jq --raw-output --arg name "$name" '.[] | select(.name == $name) | (.files // [])[] | .pattern' <<<"$state" >"$patterns_file"
+    jq --raw-output --arg name "$name" --arg rs "$RS" '.[] | select(.name == $name) | (.files // [])[] | .strategy + $rs' \
+      <<<"$state" | tr -d '\n' >"$strategies_file"
+    engine_match_ignore_rules "$patterns_file" "$strategies_file" "$paths_file" "$name" "$name/"
   done
 }
 
@@ -405,8 +442,10 @@ engine_plan() {
     esac
     printf '%s%s%s%s%s%s%s%s%s%s%s%s' "$path" "$US" "$strategy" "$US" "$outcome" "$US" "$left_op" "$US" "$right_op" "$US" "$size" "$RS" \
       >>"$engine_dir/actions"
-    engine_record_change left "$left_op" "$path" "$boundary"
-    engine_record_change right "$right_op" "$path" "$boundary"
+    if [[ "$engine_kind" == project ]]; then
+      engine_record_change left "$left_op" "$path" "$boundary"
+      engine_record_change right "$right_op" "$path" "$boundary"
+    fi
   done <"$engine_dir/runnable"
   [[ ! -s "$engine_dir/refusals" ]] || engine_refused=true
 }
@@ -463,17 +502,12 @@ action_description() {
   esac
 }
 
-# Print the plan of the file changes: the items of the "Files" report section that engine_run
-# starts, and the sections that follow it
+# Print the plan of the file changes: the items of the report section that engine_run starts, and
+# the sections of the unmatched and the refused files
 engine_print_plan() {
-  local mode="$1"
-  local path strategy outcome left_op right_op size count=0 total=0 rows=""
+  local path strategy outcome left_op right_op size rows=""
   while IFS="$US" read -r -d "$RS" path strategy outcome left_op right_op size; do
     rows+="$(printf '%-44s %-20s %s' "$path" "$strategy" "$(action_description "$outcome" "$left_op" "$right_op")")"$'\n'
-    if [[ "$left_op" != none || "$right_op" != none ]]; then
-      count=$((count + 1))
-      total=$((total + size))
-    fi
   done <"$engine_dir/actions"
   section_items "${rows%$'\n'}"
   print_section "$(unmatched_title "$engine_kind")" "$(engine_print_unmatched)"
@@ -483,16 +517,41 @@ engine_print_plan() {
       printf '%-44s %s\n' "$path" "$reason"
     done <"$engine_dir/refusals")"
   fi
+}
+
+# Print the "Total" report section: the number and the size of the files that the plans of engine
+# runs write or delete
+# Usage: engine_print_total <engine-dir>...
+engine_print_total() {
+  local dir path strategy outcome left_op right_op size count=0 total=0
+  for dir in "$@"; do
+    while IFS="$US" read -r -d "$RS" path strategy outcome left_op right_op size; do
+      if [[ "$left_op" != none || "$right_op" != none ]]; then
+        count=$((count + 1))
+        total=$((total + size))
+      fi
+    done <"$dir/actions"
+  done
   local noun="files"
   [[ "$count" -ne 1 ]] || noun="file"
   print_section Total "$count $noun to sync, $(human_size "$total")"
 }
 
+# Print the title of the report section that engine_run starts
+# Usage: engine_section_title project|project-state|state
+engine_section_title() {
+  case "$1" in
+    project|state) echo Files ;;
+    project-state) echo State ;;
+  esac
+}
+
 # Print the title of the report section of the files that match no rule
-# Usage: unmatched_title project|state
+# Usage: unmatched_title project|project-state|state
 unmatched_title() {
   case "$1" in
     project) echo "Untracked files (no project sync rules)" ;;
+    project-state) echo "Unmatched state files (no project state rules)" ;;
     state) echo "Unmatched files (no state rules)" ;;
   esac
 }
@@ -569,8 +628,10 @@ engine_apply_side() {
 # the section follow in engine_print_plan.
 # Usage: engine_run <mode> <left-endpoint> <right-endpoint> state
 #        engine_run <mode> <left-endpoint> <right-endpoint> project <files-rules> <checkout> <vcs> ...
+#        engine_run <mode> <left-endpoint> <right-endpoint> project-state <state-json>
 # <mode> is diff, merge or handoff. In a handoff, every matched rule uses the "left" strategy,
-# except "exclude" rules.
+# except "exclude" rules. The endpoints of project-state have the root ~/.local/state, and the
+# state JSON is the list of the "state" key of the project config.
 engine_run() {
   local mode="$1"
   local left_endpoint="$2"
@@ -579,7 +640,7 @@ engine_run() {
   shift 4
   engine_init
   engine_kind="$kind"
-  section_header Files
+  section_header "$(engine_section_title "$kind")"
   echo "Scanning $(endpoint_label "$left_endpoint") and $(endpoint_label "$right_endpoint")" | indent_tool_output >&2
   if [[ "$kind" == state ]]; then
     local dirs=()
@@ -594,6 +655,18 @@ engine_run() {
       || die "cannot scan $(endpoint_label "$right_endpoint")"
     engine_join_names "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/paths"
     engine_resolve_state_rules "$engine_dir/paths" >"$engine_dir/resolved"
+  elif [[ "$kind" == project-state ]]; then
+    local state="$1" names=()
+    local name
+    for name in $(jq --raw-output '.[].name' <<<"$state"); do
+      names+=("$name")
+    done
+    with_indented_stderr endpoint_exec "$left_endpoint" scan-state "$(endpoint_root "$left_endpoint")" ${names[@]+"${names[@]}"} >"$engine_dir/left.scan" \
+      || die "cannot scan $(endpoint_label "$left_endpoint")"
+    with_indented_stderr endpoint_exec "$right_endpoint" scan-state "$(endpoint_root "$right_endpoint")" ${names[@]+"${names[@]}"} >"$engine_dir/right.scan" \
+      || die "cannot scan $(endpoint_label "$right_endpoint")"
+    engine_join_names "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/paths"
+    engine_resolve_project_state_rules "$engine_dir/paths" "$state" >"$engine_dir/resolved"
   else
     local files_rules="$1"
     shift

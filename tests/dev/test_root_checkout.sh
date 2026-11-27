@@ -109,7 +109,7 @@ test_root_checkout_rules_apply_everywhere() {
   engine_run merge "$(local_endpoint "$PWD/left")" "$(local_endpoint "$PWD/right")" project $'**/.env left' . git 2>/dev/null
   assert_eq ".env left merged none write
 sub/.env left merged none write" "$(engine_actions)"
-  assert_contains "$(engine_print_plan merge)" "feat/.env"
+  assert_contains "$(engine_print_plan)" "feat/.env"
 }
 
 test_root_checkout_validation() {

@@ -2,11 +2,12 @@
 # Tests of the generated pod specs
 
 # Replace the cluster queries of project_pod_spec with fixed values
-# Usage: stub_pod_spec_inputs <project-definition-json> [<engine>]
+# Usage: stub_pod_spec_inputs <project-definition-json> [<engine>] [<project-state-names-json>]
 # shellcheck disable=SC2034,SC2329
 stub_pod_spec_inputs() {
   stub_definition="$1"
   stub_engine="${2:-buildkit}"
+  stub_state_names="${3:-[]}"
   work_dir=""
   namespace=ns
   setting() {
@@ -19,6 +20,7 @@ stub_pod_spec_inputs() {
     esac
   }
   project_definition() { echo "$stub_definition"; }
+  project_state_names() { echo "$stub_state_names"; }
   mounted_env_secrets() { :; }
   persisted_state_dirs() { echo zsh; }
   registry_push_host() { echo push.example; }
@@ -210,11 +212,50 @@ test_workload_deployment_change_restarts() {
       apply) cat ;;
     esac
   }
-  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "stored"}}'
-  assert_status 0 deployment_change_restarts grfn '{"env": {"A": "edited"}}'
+  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "stored"}}' '[]'
+  assert_status 0 deployment_change_restarts grfn '{"env": {"A": "edited"}}' '[]'
+  assert_status 0 deployment_change_restarts grfn '{"env": {"A": "stored"}}' '["nvim"]'
   stub_replicas=0
-  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "edited"}}'
+  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "edited"}}' '[]'
   stub_replicas=1
   stub_running=false
-  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "edited"}}'
+  assert_status 1 deployment_change_restarts grfn '{"env": {"A": "edited"}}' '[]'
+}
+
+test_workload_project_volume_layout() {
+  stub_pod_spec_inputs '{}' docker '["nvim", "mise"]'
+  local variant spec mounts
+  for variant in workspace helper; do
+    spec="$(project_pod_spec grfn "$variant")"
+    mounts="$(jq --raw-output '.spec.containers[0].volumeMounts[] | select(.name == "project") | "\(.mountPath) \(.subPath)"' <<<"$spec")"
+    assert_eq "/Users/tk/projects/grfn files"$'\n'"/Users/tk/.local/state/nvim state/nvim"$'\n'"/Users/tk/.local/state/mise state/mise" "$mounts"
+    assert_eq "/mnt/dev-project null" "$(jq --raw-output '.spec.initContainers[0].volumeMounts[] | select(.name == "project") | "\(.mountPath) \(.subPath)"' <<<"$spec")"
+    assert_contains "$(jq --raw-output '.spec.initContainers[0].command[]' <<<"$spec")" \
+      "/mnt/dev-project/files"$'\n'"/mnt/dev-project/state/nvim"$'\n'"/mnt/dev-project/state/mise"
+  done
+  spec="$(project_pod_spec grfn workspace)"
+  assert_eq "files" "$(jq --raw-output '.spec.containers[] | select(.name == "dockerd") | .volumeMounts[] | select(.name == "project") | .subPath' <<<"$spec")"
+  assert_contains "$(jq --raw-output '.spec.initContainers[0].command[]' <<<"$spec")" "/Users/tk/.cache"$'\n'"/mnt/dev-state"$'\n'"/mnt/dev-state/zsh"
+  stub_pod_spec_inputs '{}' host
+  spec="$(project_pod_spec grfn workspace)"
+  assert_eq "files true" "$(jq --raw-output '.spec.containers[] | select(.name == "docker-proxy") | .volumeMounts[] | select(.name == "project") | "\(.subPath) \(.readOnly)"' <<<"$spec")"
+}
+
+test_workload_helper_has_no_namespace_state() {
+  stub_pod_spec_inputs '{}' buildkit '["nvim"]'
+  local spec
+  spec="$(project_pod_spec grfn helper)"
+  assert_not_contains "$(jq --raw-output '.spec.volumes[].name' <<<"$spec")" state
+  assert_not_contains "$(jq --raw-output '.spec.initContainers[0].command[]' <<<"$spec")" dev-state
+}
+
+test_workload_project_state_clash() {
+  stub_pod_spec_inputs '{}' buildkit '["nvim", "zsh"]'
+  local variant output
+  for variant in workspace helper; do
+    output="$(project_pod_spec grfn "$variant" 2>&1)" && fail "expected a refusal"
+    assert_contains "$output" "state: zsh is a namespace state directory"
+  done
+  stub_pod_spec_inputs '{}' buildkit '["nvim"]'
+  assert_status 0 project_pod_spec grfn workspace
 }

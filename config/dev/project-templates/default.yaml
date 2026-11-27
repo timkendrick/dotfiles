@@ -12,6 +12,7 @@ project:
     # Keep the pnpm store on the project volume, so that pnpm can hard-link packages
     PNPM_CONFIG_STORE_DIR: ${PROJECT_DIR}/.pnpm-store
   checkouts: []
+# Project file merge rules
 files:
   - pattern: /.nvim/sessions/**
     strategy: left-else-right
@@ -19,3 +20,22 @@ files:
     strategy: left-else-right
   - pattern: /.pnpm-store/**
     strategy: exclude
+# Persisted `~/.local/state` directories and merge rules
+state:
+  - name: nvim
+    files:
+      # Store command history, registers and marks
+      - pattern: /shada/**
+        strategy: left-else-right
+      # Ignore debug logs
+      - pattern: "*.log"
+        strategy: exclude
+      # Ignore plugin state
+      - pattern: /blink/**
+        strategy: exclude
+      - pattern: /lazy/**
+        strategy: exclude
+      - pattern: /sidekick/**
+        strategy: exclude
+      - pattern: /swap/**
+        strategy: exclude

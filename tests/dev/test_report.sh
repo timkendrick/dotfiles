@@ -75,8 +75,28 @@ Checkouts:
   No issues
 Untracked files (no project sync rules):
   tmp/out.csv                                  untracked
+Unmatched state files (no project state rules):
+  None
 Handoff:
   Ready from ctx/ns" "$output"
+}
+
+# shellcheck disable=SC2329
+test_report_status_unmatched_state() {
+  setup_project_status
+  project_document() { printf 'project:\n  checkouts: []\nfiles: []\nstate:\n  - name: nvim\n    files:\n      - pattern: shada/**\n        strategy: left\n  - name: mise\n'; }
+  project_state_endpoint() { local_endpoint "$PWD/state"; }
+  write_file state/nvim/shada/main.shada x
+  write_file state/nvim/log x
+  write_file state/mise/a/1 x
+  write_file state/mise/a/2 x
+  write_file state/other/x x
+  local output
+  output="$(cmd_project_status demo 2>/dev/null)"
+  assert_contains "$output" "Unmatched state files (no project state rules):
+  mise/a/                                      2 files differ
+  nvim/log                                     untracked
+Handoff:"
 }
 
 # shellcheck disable=SC2329
@@ -109,6 +129,8 @@ Checkouts:
   No issues
 Untracked files (no project sync rules):
   HEAD                                         untracked
+Unmatched state files (no project state rules):
+  None
 Handoff:
   Blocked from ctx/ns
     running              the container is running: run \"dev project stop --project demo\"" "$output"

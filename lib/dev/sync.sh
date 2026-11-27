@@ -152,7 +152,7 @@ lost_file_rows() {
   home="$(user_home)"
   endpoint="$(pod_endpoint "deployment/$(project_resource "$name")" dev "$home")"
   local excluded=("$home/projects" "$home/.cache") dir
-  for dir in $(persisted_state_dirs); do
+  for dir in $(persisted_state_dirs) $(project_state_names "$name" | jq --raw-output '.[]'); do
     excluded+=("$home/.local/state/$dir")
   done
   local files
@@ -191,11 +191,12 @@ cmd_project_status() {
   fi
   require_project "$name"
   init_refusals
-  local label document definition files endpoint
+  local label document definition files state endpoint
   label="$(current_side)"
   document="$(project_document "$name")"
   definition="$(document_definition "$document")" || die "the project document of $name is not valid YAML"
   files="$(document_files_lines "$document")"
+  state="$(document_state_json "$document")"
   local lost_files=""
   if project_running "$name"; then
     print_section State Running
@@ -217,6 +218,23 @@ cmd_project_status() {
   engine_resolve_project_rules "$engine_dir/paths" "$files" \
     | LC_ALL=C awk -v RS="$RS" -v FS="$US" '$2 == "none" { printf "%s%s%s%s-%s-%s", $1, FS, $4, FS, FS, RS }' \
     >"$engine_dir/unmatched"
+  section_items "$(engine_print_unmatched single-side)"
+
+  engine_init
+  engine_kind=project-state
+  section_header "$(unmatched_title project-state)"
+  local state_endpoint names=() state_name
+  state_endpoint="$(project_state_endpoint "$endpoint")"
+  for state_name in $(jq --raw-output '.[].name' <<<"$state"); do
+    names+=("$state_name")
+  done
+  with_indented_stderr endpoint_exec "$state_endpoint" scan-state "$(endpoint_root "$state_endpoint")" ${names[@]+"${names[@]}"} \
+    >"$engine_dir/left.scan" || die "cannot scan the state of $label"
+  : >"$engine_dir/right.scan"
+  engine_join_names "$engine_dir/left.scan" "$engine_dir/right.scan" >"$engine_dir/paths"
+  engine_resolve_project_state_rules "$engine_dir/paths" "$state" \
+    | LC_ALL=C awk -v RS="$RS" -v FS="$US" '$2 == "none" { printf "%s%s%s%s-%s-%s", $1, FS, $4, FS, FS, RS }' \
+    | sort_records >"$engine_dir/unmatched"
   section_items "$(engine_print_unmatched single-side)"
   section_header Handoff
   if [[ -s "$refusals_file" ]]; then
@@ -285,7 +303,8 @@ side_project_document() {
 }
 
 # Resolve the project documents of two replicas, and print the resolved document
-# The resolved document gets the comments of the left document and of its two keys.
+# The resolved document gets the comments of the left document and of its keys. It has a "state" key
+# if either document has one.
 # Usage: resolve_project_document <left-document> <right-document>
 resolve_project_document() {
   local left="$1"
@@ -294,15 +313,23 @@ resolve_project_document() {
     printf '%s\n' "$left"
     return
   fi
-  local project_yaml files
+  local project_yaml files state
   project_yaml="$(resolve_control_object project \
     "$(document_project_yaml "$left")" "$(document_project_yaml "$right")" \
     "$opt_config_strategy" --config-strategy project_definition_errors print_text)"
   files="$(resolve_control_object files \
     "$(document_files_lines "$left")" "$(document_files_lines "$right")" \
     "$opt_files_strategy" --files-strategy files_rules_errors files_lines_to_yaml)"
+  state="$(resolve_control_object state \
+    "$(document_state_lines "$left")" "$(document_state_lines "$right")" \
+    "$opt_state_strategy" --state-strategy state_rules_errors state_lines_to_yaml)"
   [[ ! -s "$refusals_file" ]] || return 0
-  apply_key_comments "$(assemble_document "$project_yaml" "$(files_lines_to_yaml "$files")")" "$(document_key_comments "$left")"
+  local state_yaml=""
+  if document_has_state "$left" || document_has_state "$right"; then
+    state_yaml="$(state_lines_to_yaml "$state")"
+  fi
+  apply_key_comments "$(assemble_document "$project_yaml" "$(files_lines_to_yaml "$files")" "$state_yaml")" \
+    "$(document_key_comments "$left")"
 }
 
 # Usage: cmd_project_merge <name> diff|merge
@@ -316,7 +343,7 @@ cmd_project_merge() {
   left_document="$(side_project_document "$opt_left" "$name")"
   right_document="$(side_project_document "$opt_right" "$name")"
 
-  local document files
+  local document files state
   section_header Config
   document="$(resolve_project_document "$left_document" "$right_document")"
   check_refusals "project $mode"
@@ -325,6 +352,7 @@ cmd_project_merge() {
   local definition
   definition="$(document_definition "$document")"
   files="$(document_files_lines "$document")"
+  state="$(document_state_json "$document")"
 
   local left right
   select_side "$opt_left"
@@ -345,9 +373,17 @@ cmd_project_merge() {
   section_header "Checkouts (right, $opt_right)"
   section_items "$(report_checks "$right" "$definition" right report)" "No issues"
 
+  local files_engine state_engine refused=false
   call_with_lines engine_run merge "$left" "$right" project "$files" -- checkout_vcs_args "$definition"
-  engine_print_plan merge
-  [[ "$engine_refused" == false ]] || die "the project $mode refuses"
+  engine_print_plan
+  files_engine="$engine_dir"
+  [[ "$engine_refused" == false ]] || refused=true
+  engine_run merge "$(project_state_endpoint "$left")" "$(project_state_endpoint "$right")" project-state "$state"
+  engine_print_plan
+  state_engine="$engine_dir"
+  [[ "$engine_refused" == false ]] || refused=true
+  engine_print_total "$files_engine" "$state_engine"
+  [[ "$refused" == false ]] || die "the project $mode refuses"
   [[ "$mode" == merge ]] || return 0
 
   local side stored
@@ -359,12 +395,19 @@ cmd_project_merge() {
       log "Writing the merged config of $name to $side"
       write_project_config "$name" "$document"
       regenerate_project_deployment "$name"
+      if [[ "$(document_state_names "$stored")" != "$(document_state_names "$document")" ]]; then
+        # Start the helper pod again, so that it mounts the merged state directories
+        start_project_helper "$name"
+      fi
     fi
   done
+  engine_dir="$files_engine"
   engine_apply "$left" "$right"
+  engine_dir="$state_engine"
+  engine_apply "$(project_state_endpoint "$left")" "$(project_state_endpoint "$right")"
   local hook_status=0
-  run_sync_hooks "$left" "$name" "$definition" merge "$engine_dir/changed-left" || hook_status=1
-  run_sync_hooks "$right" "$name" "$definition" merge "$engine_dir/changed-right" || hook_status=1
+  run_sync_hooks "$left" "$name" "$definition" merge "$files_engine/changed-left" || hook_status=1
+  run_sync_hooks "$right" "$name" "$definition" merge "$files_engine/changed-right" || hook_status=1
   [[ "$hook_status" -eq 0 ]] || die "the merge completed, but a sync hook failed"
   log "Merged project $name of $opt_left and $opt_right"
 }
@@ -428,6 +471,7 @@ merge_changed_files() {
 # Snapshot of a project replica, set by read_project_source
 source_document=""
 source_files=""
+source_state=""
 source_definition=""
 source_secret=""
 source_ssh_identity=""
@@ -441,6 +485,7 @@ read_source_document() {
   source_document="$1"
   validate_project_document "$2" "$source_document"
   source_files="$(document_files_lines "$source_document")"
+  source_state="$(document_state_json "$source_document")"
   source_definition="$(document_definition "$source_document")"
 }
 
@@ -492,12 +537,14 @@ check_project_target() {
 }
 
 # Make the project replica on the current side a copy of the source snapshot
-# Usage: write_project_target <name> <source-files-endpoint> <trigger>
-# The source files endpoint holds the untracked files of the source.
+# Usage: write_project_target <name> <source-files-endpoint> <source-state-endpoint> <trigger>
+# The source files endpoint holds the untracked files of the source, and the source state endpoint
+# holds its project state directories.
 write_project_target() {
   local name="$1"
   local files_endpoint="$2"
-  local trigger="$3"
+  local state_endpoint="$3"
+  local trigger="$4"
   log "Writing the config and the secrets of $name to $(current_side)"
   write_project_config "$name" "$source_document"
   write_project_secret "$name" "$source_secret"
@@ -514,11 +561,21 @@ write_project_target() {
   log "Restoring the checkouts on $(current_side)"
   restore_checkouts "$target_endpoint" "$source_definition" "$work_dir/manifests" "$work_dir/changed-target"
 
+  local files_engine state_engine target_state_endpoint
+  target_state_endpoint="$(project_state_endpoint "$target_endpoint")"
   call_with_lines engine_run handoff "$files_endpoint" "$target_endpoint" project "$source_files" \
     -- checkout_vcs_args "$source_definition"
-  engine_print_plan handoff
+  engine_print_plan
+  files_engine="$engine_dir"
+  engine_run handoff "$state_endpoint" "$target_state_endpoint" project-state "$source_state"
+  engine_print_plan
+  state_engine="$engine_dir"
+  engine_print_total "$files_engine" "$state_engine"
+  engine_dir="$files_engine"
   engine_apply_side right "$target_endpoint"
-  merge_changed_files "$work_dir/changed-target" "$engine_dir/changed-right"
+  merge_changed_files "$work_dir/changed-target" "$files_engine/changed-right"
+  engine_dir="$state_engine"
+  engine_apply_side right "$target_state_endpoint"
   run_sync_hooks "$target_endpoint" "$name" "$source_definition" "$trigger" "$work_dir/changed-target" \
     || die "the $trigger completed, but a sync hook failed"
 }
@@ -538,19 +595,27 @@ cmd_project_handoff() {
   check_refusals handoff
 
   if [[ "$opt_dry_run" == true ]]; then
-    local planning_target="$target_endpoint"
+    local planning_target="$target_endpoint" planning_state_target
     if [[ -z "$planning_target" ]]; then
-      mkdir -p "$work_dir/empty-target"
+      mkdir -p "$work_dir/empty-target" "$work_dir/empty-state"
       planning_target="$(local_endpoint "$work_dir/empty-target")"
+      planning_state_target="$(local_endpoint "$work_dir/empty-state")"
+    else
+      planning_state_target="$(project_state_endpoint "$target_endpoint")"
     fi
     log "The handoff restores the checkouts first, so the file plan can change"
+    local files_engine
     call_with_lines engine_run handoff "$source_endpoint" "$planning_target" project "$source_files" \
       -- checkout_vcs_args "$source_definition"
-    engine_print_plan handoff
+    engine_print_plan
+    files_engine="$engine_dir"
+    engine_run handoff "$(project_state_endpoint "$source_endpoint")" "$planning_state_target" project-state "$source_state"
+    engine_print_plan
+    engine_print_total "$files_engine" "$engine_dir"
     return 0
   fi
 
-  write_project_target "$name" "$source_endpoint" handoff
+  write_project_target "$name" "$source_endpoint" "$(project_state_endpoint "$source_endpoint")" handoff
   log "Handed off project $name from $opt_from to $opt_to. Start it with:"
   log "  dev project start --project $name --context ${opt_to%%/*}$([[ "$opt_to" != */* ]] || echo " --namespace ${opt_to#*/}")"
 }

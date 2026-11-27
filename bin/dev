@@ -13,9 +13,11 @@ Usage: $command_name <command> [options]
 
 Build and run one dev container per project in a Kubernetes cluster.
 
-A project has its own volume (~/projects/<name>), env vars, secrets, checkouts and dev container.
-All project containers of a namespace share the state volume, which holds the persisted
-subdirectories of ~/.local/state. The rest of the home directory resets when a container restarts.
+A project has its own volume, env vars, secrets, checkouts and dev container. The volume holds the
+project root (~/projects/<name>) and the project state directories of ~/.local/state that the
+"state" key of the project config names. All project containers of a namespace share the state
+volume, which holds the other persisted subdirectories of ~/.local/state. The rest of the home
+directory resets when a container restarts.
 
 Each dev container is an Ubuntu image with the dotfiles installed, an SSH server and a container
 engine sidecar. Images are stored in a registry in the same namespace, or with engine host in the
@@ -98,8 +100,8 @@ Namespace commands:
 Project commands:
   project create --project <name> --storage <size> [--template <file>] [--ssh-authorized-key <file>]
                              Create a project with a volume of <size> (e.g. 50Gi). The template is a
-                             project config: a YAML file with the keys "project" and "files" ("-"
-                             reads it from stdin). In env values of the project, \${PROJECT_NAME} and
+                             project config: a YAML file with the keys "project", "files" and
+                             "state" ("-" reads it from stdin). In env values of the project, \${PROJECT_NAME} and
                              \${PROJECT_DIR} become the project name and the project root in the
                              container.
                              Generate the SSH identity of the project and print its public key.
@@ -108,7 +110,7 @@ Project commands:
                                (default: ~/.ssh/id_{ed25519,ed25519_sk,ecdsa,ecdsa_sk,rsa}.pub)
   project list               List the projects
   project show --project <name>
-                             Print the project config (the keys "project" and "files")
+                             Print the project config (the keys "project", "files" and "state")
   project edit --project <name> [--yes]
                              Edit the project config in the editor. If the change restarts the
                              running project container, print the change and wait for Enter
@@ -174,11 +176,12 @@ Project commands:
                              Report whether a handoff from this replica would succeed, and the
                              files of a running project container that a restart loses
   project diff --project <name> --left <side> --right <side> [--config-strategy <s>]
-               [--files-strategy <s>]
+               [--files-strategy <s>] [--state-strategy <s>]
                              Print the plan of a project merge
   project merge --project <name> --left <side> --right <side> [--config-strategy <s>]
-                [--files-strategy <s>]
-                             Merge the project config and the untracked files of two replicas
+                [--files-strategy <s>] [--state-strategy <s>]
+                             Merge the project config, the untracked files and the project state of
+                             two replicas
   project handoff --project <name> --from <side> --to <side> [--dry-run]
                              Make the target replica a copy of the source replica
   project backup create --project <name> [<file>] [--overwrite]
@@ -287,6 +290,7 @@ opt_side=""
 opt_allow=""
 opt_config_strategy=""
 opt_files_strategy=""
+opt_state_strategy=""
 positionals=()
 given_options=()
 forward_pid=""
@@ -325,7 +329,7 @@ command_options() {
     "project hook") echo "--worktree" ;;
     "project ssh-authorized-key remove") echo "--fingerprint" ;;
     "project status") echo "--side" ;;
-    "project diff"|"project merge") echo "--left --right --config-strategy --files-strategy" ;;
+    "project diff"|"project merge") echo "--left --right --config-strategy --files-strategy --state-strategy" ;;
     "project handoff") echo "--from --to --dry-run --allow" ;;
     "project backup create") echo "--overwrite --allow" ;;
     "project backup restore") echo "--allow --yes" ;;
@@ -365,7 +369,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+    --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
@@ -398,6 +402,7 @@ while [[ $# -gt 0 ]]; do
         --allow) opt_allow="${opt_allow:+$opt_allow,}$2" ;;
         --config-strategy) opt_config_strategy="$2" ;;
         --files-strategy) opt_files_strategy="$2" ;;
+        --state-strategy) opt_state_strategy="$2" ;;
       esac
       given_options+=("$1")
       shift 2

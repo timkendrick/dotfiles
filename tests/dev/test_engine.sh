@@ -40,14 +40,14 @@ test_engine_state_merge() {
   header="$(engine_run merge "$left" "$right" state 2>/dev/null)"
   assert_eq "Files:" "$header"
   engine_run merge "$left" "$right" state >/dev/null 2>&1
-  plan="$(engine_print_plan merge)"
+  plan="$(engine_print_plan)"
   assert_eq "ssh/known_hosts concat-dedupe-left merged none write
 zsh/history zsh-history merged write write" "$(engine_actions)"
   assert_contains "$plan" "zsh/other"
   assert_not_contains "$plan" "dev/key"
   assert_not_contains "$plan" "zsh/same"
   assert_contains "$plan" "Unmatched files (no state rules):"
-  assert_contains "$plan" $'Total:\n  2 files to sync'
+  assert_eq $'Total:\n  2 files to sync, 22 B' "$(engine_print_total "$engine_dir")"
   [[ "$engine_refused" == false ]] || fail "the merge refused"
   engine_apply "$left" "$right" 2>/dev/null
   assert_eq $': 1:0;a\n: 2:0;b' "$(cat left/zsh/history)"
@@ -90,7 +90,7 @@ test_engine_conflict_and_ambiguous_rules() {
   right="$(local_endpoint "$PWD/right")"
   engine_run merge "$left" "$right" state 2>/dev/null
   [[ "$engine_refused" == true ]] || fail "the merge did not refuse"
-  plan="$(engine_print_plan merge)"
+  plan="$(engine_print_plan)"
   assert_contains "$plan" "several rules of equal rank match"
   assert_contains "$plan" "conflict (custom, exit status 1): no"
 }
@@ -141,7 +141,7 @@ test_engine_project_rules_and_boundaries() {
   assert_eq "notes/a.md left-else-right merged none write
 notes/b.md left-else-right merged write none
 repo/.env left merged none write" "$(engine_actions)"
-  plan="$(engine_print_plan merge)"
+  plan="$(engine_print_plan)"
   assert_contains "$plan" "repo/node_modules/                           2 files differ"
   assert_contains "$plan" "tmp/out.csv                                  left only"
   assert_not_contains "$plan" "repo/tracked"
@@ -247,5 +247,56 @@ test_engine_reads_only_files_that_exclude_rules_do_not_match() {
   assert_eq "notes/a.md
 tmp/out.csv" "$requested"
   assert_eq "notes/a.md left merged none write" "$(engine_actions)"
-  assert_contains "$(engine_print_plan merge)" "tmp/out.csv"
+  assert_contains "$(engine_print_plan)" "tmp/out.csv"
+}
+
+test_engine_project_state_merge() {
+  write_file left/nvim/shada/main.shada left-shada
+  write_file right/nvim/shada/main.shada right-shada
+  write_file left/nvim/log left-log
+  write_file right/nvim/log right-log
+  write_file left/nvim/undo/a left-undo
+  write_file left/mise/trusted right-only
+  write_file left/other/x x
+  local state='[{"name": "nvim", "files": [{"pattern": "log", "strategy": "exclude"}, {"pattern": "shada/**", "strategy": "left"}, {"pattern": "undo", "strategy": "left-else-right"}]}, {"name": "mise"}]'
+  local left right header plan
+  left="$(local_endpoint "$PWD/left")"
+  right="$(local_endpoint "$PWD/right")"
+  header="$(engine_run merge "$left" "$right" project-state "$state" 2>/dev/null)"
+  assert_eq "State:" "$header"
+  engine_run merge "$left" "$right" project-state "$state" >/dev/null 2>&1
+  assert_eq "nvim/shada/main.shada left merged none write
+nvim/undo/a left-else-right merged none write" "$(engine_actions)"
+  plan="$(engine_print_plan)"
+  assert_contains "$plan" "Unmatched state files (no project state rules):"
+  assert_contains "$plan" "mise/trusted                                 left only"
+  assert_not_contains "$plan" "nvim/log"
+  assert_not_contains "$plan" "other/x"
+  assert_eq "" "$(tr -d "$RS" <"$engine_dir/changed-right")" "state changes run no sync hooks"
+  engine_apply "$left" "$right" 2>/dev/null
+  assert_eq left-shada "$(cat right/nvim/shada/main.shada)"
+  assert_eq left-undo "$(cat right/nvim/undo/a)"
+  assert_eq right-log "$(cat right/nvim/log)"
+  assert_eq false "$([[ -e right/other/x ]] && echo true || echo false)"
+}
+
+test_engine_project_state_rules_are_relative_to_the_directory() {
+  write_file left/nvim/a/log 1
+  write_file left/nvim/log 2
+  write_file left/mise/log 3
+  local state='[{"name": "nvim", "files": [{"pattern": "/log", "strategy": "left"}, {"pattern": "a/*", "strategy": "exclude"}]}, {"name": "mise", "files": [{"pattern": "log", "strategy": "left"}]}]'
+  mkdir -p right
+  engine_run merge "$(local_endpoint "$PWD/left")" "$(local_endpoint "$PWD/right")" project-state "$state" >/dev/null 2>&1
+  assert_eq "mise/log left merged none write
+nvim/log left merged none write" "$(engine_actions)"
+}
+
+test_engine_print_total_sums_runs() {
+  write_file left/notes/a abc
+  write_file left/nvim/x de
+  local files_engine
+  engine_run merge "$(local_endpoint "$PWD/left")" "$(local_endpoint "$PWD/right")" project $'notes/** left' >/dev/null 2>&1
+  files_engine="$engine_dir"
+  engine_run merge "$(local_endpoint "$PWD/left")" "$(local_endpoint "$PWD/right")" project-state '[{"name": "nvim", "files": [{"pattern": "**", "strategy": "left"}]}]' >/dev/null 2>&1
+  assert_eq $'Total:\n  2 files to sync, 5 B' "$(engine_print_total "$files_engine" "$engine_dir")"
 }

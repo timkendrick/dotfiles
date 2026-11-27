@@ -66,7 +66,7 @@ _dev_command_options() {
     "project hook") print -- --worktree ;;
     "project ssh-authorized-key remove") print -- --fingerprint ;;
     "project status") print -- --side ;;
-    "project diff"|"project merge") print -- --left --right --config-strategy --files-strategy ;;
+    "project diff"|"project merge") print -- --left --right --config-strategy --files-strategy --state-strategy ;;
     "project handoff") print -- --from --to --dry-run --allow ;;
     "project backup create") print -- --overwrite --allow ;;
     "project backup restore") print -- --allow --yes ;;
@@ -80,7 +80,7 @@ _dev() {
   local index
   for (( index = 2; index < CURRENT; index++ )); do
     case "$words[index]" in
-      --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy)
+      --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
         (( index++ ))
         ;;
       -*) ;;
@@ -93,7 +93,7 @@ _dev() {
     --context|--from|--to|--left|--right|--side) _dev_sides; return ;;
     --project) _dev_projects; return ;;
     --vcs) _dev_executables vcs-adapters 'VCS adapter'; return ;;
-    --config-strategy|--files-strategy) _dev_executables merge-strategies strategy; return ;;
+    --config-strategy|--files-strategy|--state-strategy) _dev_executables merge-strategies strategy; return ;;
     --container) _values container dev buildkitd dockerd docker-proxy prepare-volumes; return ;;
     --engine) _values engine buildkit docker host; return ;;
     --allow) _values -s , kind unpushed dirty conflicts external-worktree target-loss checkout-removal rename; return ;;

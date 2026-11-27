@@ -22,6 +22,16 @@ endpoint_root() {
   printf '%s' "${1##*"$US"}"
 }
 
+# Print an endpoint with another root
+endpoint_with_root() {
+  printf '%s%s%s' "${1%"$US"*}" "$US" "$2"
+}
+
+# Print the endpoint of the project state directories in the pod of a project endpoint
+project_state_endpoint() {
+  endpoint_with_root "$1" "$(user_home)/.local/state"
+}
+
 # Print a short description of an endpoint for messages
 endpoint_label() {
   local kind context endpoint_namespace

@@ -18,9 +18,14 @@ STATE_PVC_SIZE="128Mi"
 STATE_HELPER_POD="dev-state-helper"
 STATE_HELPER_MOUNT="/state"
 PROJECT_PREFIX="dev-project-"
+# Subdirectories of the project volume: the project root, and the project state directories
+PROJECT_FILES_SUBPATH="files"
+PROJECT_STATE_SUBPATH="state"
+# Mount path of the whole project volume in the init container of the project pods
+PROJECT_VOLUME_MOUNT="/mnt/dev-project"
 PROJECT_LABEL="dev.project"
 CONFIRMATION_TIMEOUT=10
-BACKUP_FORMAT_VERSION=4
+BACKUP_FORMAT_VERSION=5
 BACKUP_HELPER_POD="dev-backup"
 BACKUP_HELPER_IMAGE="debian:stable-slim"
 BACKUP_STATE_MOUNT="/backup/state"

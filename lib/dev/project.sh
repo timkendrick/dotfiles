@@ -60,6 +60,23 @@ document_project_yaml() {
   yq '.project // {}' <<<"$1"
 }
 
+# Print the "state" key of a project document as JSON, or an empty list
+document_state_json() {
+  yq --output-format=json --indent=0 '.state // []' <<<"$1"
+}
+
+# Print the names of the project state directories of a project document as a JSON list
+document_state_names() {
+  yq --output-format=json --indent=0 '[(.state // [])[] | .name]' <<<"$1"
+}
+
+# Print the names of the project state directories of a project as a JSON list
+project_state_names() {
+  local document
+  document="$(project_document "$1")"
+  document_state_names "$document" || die "the project document of $1 is not valid YAML"
+}
+
 # Print the file rules of a project document as lines of "<pattern> <strategy>"
 # The comments of the rules become "#" lines before a rule, a "# <comment>" after a rule, or "#"
 # lines after the last rule.
@@ -110,23 +127,129 @@ files_lines_to_yaml() {
   fi
 }
 
-# Print a project document with the "project" and "files" keys from YAML texts
-# Usage: assemble_document <project-yaml> <files-yaml>
+# Print the project state entries of a project document as lines of "<name> <pattern> <strategy>",
+# and a line "<name>" for an entry without rules
+# The comments of an entry become "#" lines before its first line or after its last line. The comments
+# of a rule become "#" lines before the rule, or a "# <comment>" after the rule.
+document_state_lines() {
+  yq --output-format=json '{
+    "entries": ((.state // []) | map({
+      "name": .name,
+      "head": ([., (.name | key), (.files | key)] | map(head_comment)),
+      "line": ([.name, (.name | key), (.files | key)] | map(line_comment)),
+      "foot": ([., .name, (.name | key)] | map(foot_comment)),
+      "rules": ((.files // []) | map({
+        "pattern": .pattern,
+        "strategy": .strategy,
+        "head": ([., (.. | key)] | map(head_comment)),
+        "line": ([.., (.. | key)] | map(line_comment)),
+        "foot": ([.., (.. | key)] | map(foot_comment))
+      }))
+    })),
+    "trailing": (.state | key | foot_comment)
+  }' <<<"$1" | jq --raw-output '
+    def comment_lines: map(select(. != "") | split("\n")[]) | map("# " + .)[];
+    def line_suffix: map(select(. != "")) | if length > 0 then "  # " + join("; ") else "" end;
+    (.entries[] | . as $entry | (
+      ($entry.head | comment_lines),
+      ($entry.line | comment_lines),
+      (if ($entry.rules | length) == 0 then $entry.name
+       else ($entry.rules[] | (
+         (.head | comment_lines),
+         ([$entry.name, .pattern, .strategy] | join(" ")) + (.line | line_suffix),
+         (.foot | comment_lines)
+       )) end),
+      ($entry.foot | comment_lines)
+    )),
+    ([.trailing] | comment_lines)
+  '
+}
+
+# Print a list of project state entries as YAML, from lines of document_state_lines
+# The entries keep the order of their first lines. "#" lines before the first line of an entry
+# become its head comment, and "#" lines before a rule become the head comment of the rule.
+state_lines_to_yaml() {
+  local names=() heads=() rules=() feet=() pending="" trailing=""
+  local line name pattern strategy comment index found
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^[[:space:]]*$ ]]; then
+      continue
+    fi
+    if [[ "$line" =~ ^[[:space:]]*(#.*)$ ]]; then
+      pending+="${BASH_REMATCH[1]}"$'\n'
+      continue
+    fi
+    read -r name pattern strategy comment <<<"$line"
+    if [[ "$pattern" == \#* ]]; then
+      comment="$pattern"
+      pattern=""
+      strategy=""
+    fi
+    found=-1
+    for ((index = 0; index < ${#names[@]}; index++)); do
+      if [[ "${names[$index]}" == "$name" ]]; then
+        found="$index"
+        break
+      fi
+    done
+    if [[ "$found" -lt 0 ]]; then
+      found="${#names[@]}"
+      names+=("$name")
+      heads+=("$pending")
+      rules+=("")
+      feet+=("")
+      pending=""
+    fi
+    if [[ -z "$pattern" ]]; then
+      [[ -z "$comment" ]] || heads[found]+="$comment"$'\n'
+      feet[found]+="$pending"
+    else
+      [[ -z "$pending" ]] || rules[found]+="$(printf '%s' "$pending" | sed 's/^/    /')"$'\n'
+      rules[found]+="    - pattern: $(jq --null-input --arg value "$pattern" '$value')"$'\n'
+      rules[found]+="      strategy: $(jq --null-input --arg value "$strategy" '$value') $comment"$'\n'
+    fi
+    pending=""
+  done <<<"$1"
+  trailing="$pending"
+  if [[ ${#names[@]} -eq 0 ]]; then
+    printf '%s[]\n' "$trailing"
+    return
+  fi
+  local yaml=""
+  for ((index = 0; index < ${#names[@]}; index++)); do
+    yaml+="${heads[$index]}"
+    yaml+="- name: $(jq --null-input --arg value "${names[$index]}" '$value')"$'\n'
+    [[ -z "${rules[$index]}" ]] || yaml+="  files:"$'\n'"${rules[$index]}"
+    yaml+="${feet[$index]}"
+  done
+  yaml+="$trailing"
+  yq '.. style=""' <<<"$yaml"
+}
+
+# Print a project document with the "project", "files" and "state" keys from YAML texts
+# The document has no "state" key if the state YAML is empty.
+# Usage: assemble_document <project-yaml> <files-yaml> [<state-yaml>]
 assemble_document() {
   local project_yaml="${1:-"{}"}"
   local files_yaml="${2:-"[]"}"
+  local state_yaml="${3:-}"
   local indent=$'\n  '
-  normalize_document "$(printf 'project:\n  %s\nfiles:\n  %s\n' "${project_yaml//$'\n'/$indent}" "${files_yaml//$'\n'/$indent}")"
+  local text
+  text="$(printf 'project:\n  %s\nfiles:\n  %s\n' "${project_yaml//$'\n'/$indent}" "${files_yaml//$'\n'/$indent}")"
+  [[ -z "$state_yaml" ]] || text+="$(printf '\nstate:\n  %s\n' "${state_yaml//$'\n'/$indent}")"
+  normalize_document "$text"
 }
 
-# Print the comments of a project document and of its two keys as JSON
+# Print the comments of a project document and of its keys as JSON
 document_key_comments() {
   yq --output-format=json --indent=0 '{
     "document": head_comment,
     "project_head": (.project | key | head_comment),
     "project_line": (.project | key | line_comment),
     "files_head": (.files | key | head_comment),
-    "files_line": (.files | key | line_comment)
+    "files_line": (.files | key | line_comment),
+    "state_head": (.state | key | head_comment),
+    "state_line": (.state | key | line_comment)
   }' <<<"$1"
 }
 
@@ -141,6 +264,9 @@ apply_key_comments() {
     | (.project | key) line_comment = $comments.project_line
     | (.files | key) head_comment = $comments.files_head
     | (.files | key) line_comment = $comments.files_line
+    | with(select(has("state"));
+        (.state | key) head_comment = $comments.state_head
+        | (.state | key) line_comment = $comments.state_line)
   ' <<<"$1"
 }
 
@@ -282,15 +408,38 @@ files_rules_errors() {
   files_list_errors "$(files_lines_to_yaml "$text" | yq --output-format=json '.')"
 }
 
-# Print the errors of the "files" key of a project document, given as JSON, one per line
-files_list_errors() {
-  local strategies
-  strategies="$(executable_names "$STRATEGIES_PATH" | lines_to_json)"
-  jq --raw-output --argjson strategies "$strategies" --arg rs "$RS" --arg us "$US" '
-    if type != "array" then ["files: expected a list"]
+# Print the errors of the project state entries in the line format of document_state_lines, one per line
+state_rules_errors() {
+  local text="$1"
+  local line_number=0 line name pattern strategy extra malformed=false
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line_number=$((line_number + 1))
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    read -r name pattern strategy extra <<<"$line"
+    [[ -z "$pattern" || "$pattern" == \#* ]] && continue
+    if [[ -z "$strategy" || "$strategy" == \#* || ( -n "$extra" && "$extra" != \#* ) ]]; then
+      echo "line $line_number: expected \"<name> [<pattern> <strategy>] [# <comment>]\""
+      malformed=true
+    fi
+  done <<<"$text"
+  [[ "$malformed" == false ]] || return 0
+  state_list_errors "$(state_lines_to_yaml "$text" | yq --output-format=json '.')"
+}
+
+# Return 0 if a project document has a "state" key
+document_has_state() {
+  [[ "$(yq 'has("state")' <<<"$1")" == true ]]
+}
+
+# jq function that prints the errors of a list of file rules: rule_list_errors(<where>)
+# The input is the list. The function needs the variables $strategies, $rs and $us.
+# shellcheck disable=SC2016
+RULE_LIST_ERRORS_JQ='
+  def rule_list_errors($list_where):
+    if type != "array" then ["\($list_where): expected a list"]
     else
       to_entries | map(
-        .key as $index | .value as $rule | "files[\($index)]" as $where
+        .key as $index | .value as $rule | "\($list_where)[\($index)]" as $where
         | if ($rule | type) != "object" then ["\($where): expected a mapping"]
           else
             [$rule | keys[] | select(IN("pattern", "strategy") | not) | "\($where): unknown field: \(.)"]
@@ -311,6 +460,39 @@ files_list_errors() {
               else [] end)
           end
       ) | add // []
+    end;
+'
+
+# Print the errors of the "files" key of a project document, given as JSON, one per line
+files_list_errors() {
+  local strategies
+  strategies="$(executable_names "$STRATEGIES_PATH" | lines_to_json)"
+  jq --raw-output --argjson strategies "$strategies" --arg rs "$RS" --arg us "$US" \
+    "$RULE_LIST_ERRORS_JQ"' rule_list_errors("files") | .[]' <<<"$1"
+}
+
+# Print the errors of the "state" key of a project document, given as JSON, one per line
+state_list_errors() {
+  local strategies
+  strategies="$(executable_names "$STRATEGIES_PATH" | lines_to_json)"
+  jq --raw-output --argjson strategies "$strategies" --arg rs "$RS" --arg us "$US" \
+    "$RULE_LIST_ERRORS_JQ"'
+    if type != "array" then ["state: expected a list"]
+    else
+      (to_entries | map(
+        .key as $index | .value as $entry | "state[\($index)]" as $where
+        | if ($entry | type) != "object" then ["\($where): expected a mapping"]
+          else
+            [$entry | keys[] | select(IN("name", "files") | not) | "\($where): unknown field: \(.)"]
+            + (if $entry | has("name") | not then ["\($where): missing field: name"]
+              elif ($entry.name | type) != "string" or ($entry.name | test("^[A-Za-z0-9._-]+$") | not)
+                or $entry.name == "." or $entry.name == ".."
+              then ["\($where).name: expected a directory name of letters, digits, \".\", \"_\" and \"-\""]
+              else [] end)
+            + (if $entry | has("files") then $entry.files | rule_list_errors("\($where).files") else [] end)
+          end
+      ) | add // [])
+      + ([.[] | objects | .name | strings] | group_by(.) | map(select(length > 1) | "state: duplicate name: \(.[0])"))
     end
     | .[]
   ' <<<"$1"
@@ -329,7 +511,7 @@ project_document_errors() {
     return
   fi
   jq --raw-output '
-    [keys[] | select(IN("project", "files") | not) | "unknown field: \(.)"]
+    [keys[] | select(IN("project", "files", "state") | not) | "unknown field: \(.)"]
     + [("project", "files") as $field | select(has($field) | not) | "missing field: \($field)"]
     | .[]
   ' <<<"$json"
@@ -338,6 +520,9 @@ project_document_errors() {
   fi
   if jq --exit-status 'has("files")' <<<"$json" >/dev/null; then
     files_list_errors "$(jq '.files' <<<"$json")"
+  fi
+  if jq --exit-status 'has("state")' <<<"$json" >/dev/null; then
+    state_list_errors "$(jq '.state' <<<"$json")"
   fi
 }
 
@@ -497,10 +682,16 @@ cmd_project_edit() {
     log "No changes"
     return
   fi
-  local definition edited_definition
+  local definition edited_definition state_names edited_state_names deployment_changed=false
   definition="$(document_definition "$document")"
   edited_definition="$(document_definition "$edited")"
-  if [[ "$edited_definition" != "$definition" ]] && deployment_change_restarts "$name" "$edited_definition"; then
+  state_names="$(document_state_names "$document")"
+  edited_state_names="$(document_state_names "$edited")"
+  if [[ "$edited_definition" != "$definition" || "$edited_state_names" != "$state_names" ]]; then
+    deployment_changed=true
+  fi
+  if [[ "$deployment_changed" == true ]] \
+    && deployment_change_restarts "$name" "$edited_definition" "$edited_state_names"; then
     diff -u --label "$name (stored)" --label "$name (edited)" <(print_text "$document") <(print_text "$edited") >&2 || true
     confirm_continue "This will restart the running container to apply the change: $name"
   fi
@@ -508,6 +699,8 @@ cmd_project_edit() {
   log "Updated the config of $name"
   if [[ "$edited_definition" != "$definition" ]]; then
     checkout_sync_hints "$name" "$definition" "$edited_definition"
+  fi
+  if [[ "$deployment_changed" == true ]]; then
     regenerate_project_deployment "$name"
   fi
 }

@@ -191,6 +191,7 @@ test_config_resolve_project_document() {
 
   opt_config_strategy=""
   opt_files_strategy=concat-dedupe-left
+  opt_state_strategy=""
   assert_eq "project:
   checkouts: []
 files:
@@ -216,6 +217,7 @@ test_config_resolve_project_document_keeps_key_comments() {
   init_refusals
   opt_config_strategy=""
   opt_files_strategy=concat-dedupe-left
+  opt_state_strategy=""
   local left right expected
   left=$'# config\nproject: # definition\n  checkouts: []\n# rules\nfiles:\n  - pattern: a\n    strategy: left\n'
   right=$'# config\nproject: # definition\n  checkouts: []\n# rules\nfiles:\n  - pattern: b\n    strategy: left\n'
@@ -274,6 +276,24 @@ regenerated" "$(cat calls)"
   assert_eq "confirm: This will restart the running container to apply the change: demo" "$(cat calls)" "an abort stores nothing"
 }
 
+test_config_edit_of_the_state_names_regenerates() {
+  setup_project_edit
+  stub_confirm=true
+  printf 'project:\n  env: {A: "1"}\nfiles: []\nstate:\n  - name: nvim\n' >edited.yaml
+  cmd_project_edit demo 2>/dev/null
+  assert_eq "written
+regenerated" "$(cat calls)"
+}
+
+test_config_edit_of_the_state_rules_does_not_regenerate() {
+  setup_project_edit
+  stub_restarts=true
+  stored=$'project:\n  env: {A: "1"}\nfiles: []\nstate:\n  - name: nvim\n'
+  printf 'project:\n  env: {A: "1"}\nfiles: []\nstate:\n  - name: nvim\n    files:\n      - {pattern: a, strategy: left}\n' >edited.yaml
+  cmd_project_edit demo 2>/dev/null
+  assert_eq written "$(cat calls)"
+}
+
 test_config_edit_of_the_rules_does_not_regenerate() {
   setup_project_edit
   stub_restarts=true
@@ -300,4 +320,78 @@ test_config_write_project_config_validates() {
   assert_status 1 write_project_config demo ""
   assert_status 1 write_project_config demo "project: {}"
   assert_eq false "$([[ -e calls ]] && echo true || echo false)" "an invalid document is not applied"
+}
+
+test_config_state_list_errors() {
+  assert_eq "state[0].files[1].strategy: unknown strategy: nope
+state[1].name: expected a directory name of letters, digits, \".\", \"_\" and \"-\"
+state[2]: unknown field: foo
+state[3]: missing field: name
+state[3].files: expected a list
+state[4]: expected a mapping
+state[5].name: expected a directory name of letters, digits, \".\", \"_\" and \"-\"
+state: duplicate name: nvim" "$(project_document_errors $'project: {}\nfiles: []\nstate:\n  - name: nvim\n    files:\n      - {pattern: "**", strategy: exclude}\n      - {pattern: x, strategy: nope}\n  - {name: a/b}\n  - {name: nvim, foo: 1}\n  - files: 3\n  - 4\n  - {name: ..}\n')"
+  assert_eq "state: expected a list" "$(project_document_errors $'project: {}\nfiles: []\nstate: x\n')"
+  assert_eq "" "$(project_document_errors $'project: {}\nfiles: []\nstate:\n  - name: mise\n  - {name: nvim, files: []}\n')"
+}
+
+test_config_document_state_names() {
+  assert_eq '["nvim","mise"]' "$(document_state_names $'project: {}\nfiles: []\nstate:\n  - name: nvim\n  - name: mise\n')"
+  assert_eq '[]' "$(document_state_names "$DEFAULT_PROJECT_DOCUMENT")"
+}
+
+test_config_state_lines_round_trip() {
+  local document lines assembled
+  document=$'project: {}\nfiles: []\n# per-project state\nstate:\n  # editor\n  - name: nvim\n    files:\n      - pattern: \'**\'\n        strategy: exclude # skip\n      # history\n      - pattern: shada/**\n        strategy: left-else-right\n  - name: mise\n'
+  lines="$(document_state_lines "$document")"
+  assert_eq "# editor
+nvim ** exclude  # skip
+# history
+nvim shada/** left-else-right
+mise" "$lines"
+  assembled="$(apply_key_comments "$(assemble_document "{}" "[]" "$(state_lines_to_yaml "$lines")")" "$(document_key_comments "$document")")"
+  assert_eq "$(normalize_document "$document")" "$assembled"
+  assert_eq "$lines" "$(document_state_lines "$assembled")"
+}
+
+test_config_state_lines_to_yaml_groups_by_name() {
+  assert_eq "- name: nvim
+  files:
+    - pattern: '**'
+      strategy: exclude
+    - pattern: a
+      strategy: left
+- name: mise
+# trailing" "$(state_lines_to_yaml $'nvim ** exclude\nmise\nnvim a left\nmise\n# trailing\n')"
+  assert_eq "[]" "$(state_lines_to_yaml "")"
+}
+
+test_config_state_rules_errors() {
+  assert_eq "line 2: expected \"<name> [<pattern> <strategy>] [# <comment>]\"" "$(state_rules_errors $'nvim # all\nnvim a\nmise\n')"
+  assert_eq "state[0].files[0].strategy: unknown strategy: nope" "$(state_rules_errors $'nvim a nope\n')"
+  assert_eq "" "$(state_rules_errors $'# c\nnvim ** exclude  # skip\nmise\n')"
+}
+
+test_config_resolve_project_document_state() {
+  work_dir=""
+  opt_allow=""
+  init_refusals
+  opt_config_strategy=""
+  opt_files_strategy=""
+  local left right
+  left=$'project: {}\nfiles: []\nstate:\n  - name: nvim\n'
+  right=$'project: {}\nfiles: []\nstate:\n  - name: mise\n'
+  opt_state_strategy=concat-dedupe-left
+  assert_eq "project: {}
+files: []
+state:
+  - name: nvim
+  - name: mise" "$(resolve_project_document "$left" "$right")"
+  assert_eq "project: {}
+files: []
+state:
+  - name: nvim" "$(resolve_project_document "$left" $'project: {}\nfiles: []\n')"
+  opt_state_strategy=""
+  resolve_project_document "$left" "$right" >/dev/null 2>&1
+  assert_contains "$(show_records <"$refusals_file")" "config|state differs: use --state-strategy <strategy>|not-allowable"
 }
