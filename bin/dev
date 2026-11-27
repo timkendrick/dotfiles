@@ -68,7 +68,8 @@ Namespace commands:
       unset --key <key> [--key <key>]...
                                Remove keys
       import [--replace] <file>...
-                               Set keys from .env files of KEY=VALUE lines. Quotes are removed.
+                               Set keys from .env files (see README.md). Quotes are removed.
+                               \$HOME stays as written: the project containers expand it.
                                With --replace, remove all keys not in the files.
       edit                     Edit the keys as KEY=VALUE lines in the editor. Quotes are kept.
       mount --existing-secret <name>
@@ -217,6 +218,8 @@ EOF
 
 # shellcheck source=lib/dev/common.sh
 source "$LIB_PATH/common.sh"
+# shellcheck source=lib/dev/env_loader.sh
+source "$LIB_PATH/env_loader.sh"
 # shellcheck source=lib/dev/registry.sh
 source "$LIB_PATH/registry.sh"
 # shellcheck source=lib/dev/node_docker.sh

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+DOTFILES_PATH="$(realpath "$(dirname "$(realpath "$0")")/..")"
 STARTUP_STATUS_FILE="/tmp/dev-startup-hook-status"
+
+# shellcheck source=lib/dev/env_loader.sh
+source "$DOTFILES_PATH/lib/dev/env_loader.sh"
 
 usage() {
   local command_name
@@ -30,28 +34,6 @@ log() {
   echo "[$(basename "$0")] $*" >&2
 }
 
-# Export one env var per file of a directory
-load_env_dir() {
-  local dir="$1"
-  local file name
-  [[ -n "$dir" && -d "$dir" ]] || return 0
-  for file in "$dir"/*; do
-    [[ -f "$file" ]] || continue
-    name="${file##*/}"
-    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-    export "$name=$(cat "$file")"
-  done
-}
-
-# Export the env vars of the mounted env secrets, as the shell does
-load_env_dirs() {
-  local dir
-  [[ -n "${DOTFILES_ENV_MOUNT_DIR:-}" && -d "$DOTFILES_ENV_MOUNT_DIR" ]] || return 0
-  for dir in "$DOTFILES_ENV_MOUNT_DIR"/*/; do
-    load_env_dir "${dir%/}"
-  done
-}
-
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
@@ -65,7 +47,7 @@ case "$hook" in
 esac
 [[ -n "$command" ]] || exit 0
 
-load_env_dirs
+load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"
 load_env_dir "${DEV_STARTUP_ENV_DIR:-}"
 export DEV_HOOK_TRIGGER="$trigger"
 log "Running the $hook hook: $command"

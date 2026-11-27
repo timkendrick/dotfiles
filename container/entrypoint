@@ -15,6 +15,9 @@ SETUP_MARKER="/tmp/dev-setup-complete"
 BUILDX_BUILDER_NAME="${BUILDX_BUILDER:-dev}"
 DOCKER_WAIT_SECONDS=60
 
+# shellcheck source=lib/dev/env_loader.sh
+source "$DOTFILES_PATH/lib/dev/env_loader.sh"
+
 # Environment variables that sshd sets for each session itself, or that describe this process
 SSHD_EXCLUDED_ENV_NAMES=(HOME LOGNAME OLDPWD PWD SHELL SHLVL TERM USER _)
 
@@ -51,20 +54,6 @@ EOF
 
 log() {
   echo "[$(basename "$0")] $*" >&2
-}
-
-# Export one env var per file of the mounted env secrets, as the shell does
-load_env_dirs() {
-  local dir file name
-  [[ -n "${DOTFILES_ENV_MOUNT_DIR:-}" && -d "$DOTFILES_ENV_MOUNT_DIR" ]] || return 0
-  for dir in "$DOTFILES_ENV_MOUNT_DIR"/*/; do
-    for file in "$dir"*; do
-      [[ -f "$file" ]] || continue
-      name="${file##*/}"
-      [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-      export "$name=$(cat "$file")"
-    done
-  done
 }
 
 register_buildx_builder() {
@@ -200,7 +189,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Load the env secrets in a subshell, so that the SSH server config does not contain their values
-(load_env_dirs; "$DOTFILES_PATH/scripts/install" --config --force)
+(load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"; "$DOTFILES_PATH/scripts/install" --config --force)
 register_buildx_builder
 register_ssh_identity
 touch "$SETUP_MARKER"

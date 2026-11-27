@@ -500,6 +500,8 @@ dev namespace env mount --existing-secret aws-credentials  # mount another Secre
 dev project env set --project grfn --key API_KEY           # set a key in the project Secret of grfn
 ```
 
+`dev namespace env import` reads `.env` files in the format of the dotfiles (see [Environment files](../README.md#environment-files)). It refuses a file with an invalid line. It stores `$HOME` and `${HOME}` as written, and the project containers expand them when they load the Secret. The project containers also expand `$HOME` and `${HOME}` in values that `set` and `edit` store.
+
 Changes to Secret values reach new shells in about a minute, without a restart. `dev namespace env mount` and `dev namespace env unmount` restart the running project containers. To mount a Secret in the containers of one project only, add it to the `secrets` field of the project config instead.
 
 ## SSH keys

@@ -77,14 +77,31 @@ cmd_env_unset() {
   log "Removed $* from $opt_secret"
 }
 
-# Print the KEY=VALUE pairs of a .env file, one per NUL-terminated entry
-# The file is read like the zsh-env loader reads it: comment lines are skipped, and xargs splits the
-# remaining text into words and removes quotes.
+# Print the KEY=VALUE pairs of a .env file, one per NUL-terminated entry, and exit with an error at
+# the first invalid line
+# The values keep $HOME and ${HOME}: the project containers expand them when they load the secret.
 read_env_file() {
-  grep -v '^#' "$1" | xargs printf '%s\0'
+  local file="$1"
+  local line number=0 status
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    number=$((number + 1))
+    status=0
+    parse_env_line "$line" || status=$?
+    case "$status" in
+      0) printf '%s=%s\0' "$env_line_name" "$env_line_value" ;;
+      1) ;;
+      *)
+        if [[ "$line" == *=* ]]; then
+          die "$file:$number: invalid environment variable name: ${line%%=*}"
+        fi
+        die "$file:$number: expected KEY=VALUE, found: $line"
+        ;;
+    esac
+  done <"$file"
 }
 
 cmd_env_import() {
+  ensure_work_dir
   local data='{}'
   if [[ "$opt_replace" == false ]]; then
     data="$(secret_data "$opt_secret")"
@@ -92,16 +109,14 @@ cmd_env_import() {
   local seen=" " file entry key value
   for file in "$@"; do
     [[ -f "$file" ]] || die "file not found: $file"
+    read_env_file "$file" >"$work_dir/entries"
     while IFS= read -r -d '' entry; do
-      [[ -n "$entry" ]] || continue
-      [[ "$entry" == *=* ]] || die "$file: expected KEY=VALUE, found: ${entry%%=*}"
       key="${entry%%=*}"
       value="${entry#*=}"
-      is_valid_env_name "$key" || die "$file: invalid environment variable name: $key"
       [[ "$seen" != *" $key "* ]] || die "$key is set by more than one of the imported files"
       seen+="$key "
       data="$(ENCODED="$(printf '%s' "$value" | base64_encode)" jq --arg key "$key" '.[$key] = env.ENCODED' <<<"$data")"
-    done < <(read_env_file "$file")
+    done <"$work_dir/entries"
   done
   write_env_secret "$data"
   local keys=($seen)

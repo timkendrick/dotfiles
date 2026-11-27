@@ -6,6 +6,7 @@
 #     or: "local US <root>"
 
 POD_SCRIPT_PATH="$LIB_PATH/pod.sh"
+ENV_LOADER_PATH="$LIB_PATH/env_loader.sh"
 
 pod_endpoint() {
   local target="$1"
@@ -43,6 +44,11 @@ endpoint_label() {
   fi
 }
 
+# Print the pod script, with the env loader that its hooks use
+pod_script() {
+  cat "$ENV_LOADER_PATH" "$POD_SCRIPT_PATH"
+}
+
 # Run a pod script command on an endpoint
 # Usage: endpoint_exec [--stdin] <endpoint> <command> [<argument>...]
 endpoint_exec() {
@@ -57,9 +63,9 @@ endpoint_exec() {
   IFS="$US" read -r kind endpoint_kubeconfig endpoint_context endpoint_namespace target container _ <<<"$endpoint"
   if [[ "$kind" == local ]]; then
     if [[ "$stdin" == true ]]; then
-      DEV_ADAPTERS_PATH="$ADAPTERS_PATH" bash "$POD_SCRIPT_PATH" "$@"
+      DEV_ADAPTERS_PATH="$ADAPTERS_PATH" bash -c "$(pod_script)" dev-pod "$@"
     else
-      DEV_ADAPTERS_PATH="$ADAPTERS_PATH" bash "$POD_SCRIPT_PATH" "$@" </dev/null
+      DEV_ADAPTERS_PATH="$ADAPTERS_PATH" bash -c "$(pod_script)" dev-pod "$@" </dev/null
     fi
     return
   fi
@@ -67,7 +73,7 @@ endpoint_exec() {
   [[ -z "$endpoint_kubeconfig" ]] || args+=(--kubeconfig "$endpoint_kubeconfig")
   args+=(--context "$endpoint_context" --namespace "$endpoint_namespace" exec)
   [[ "$stdin" == false ]] || args+=(--stdin)
-  args+=("$target" --container "$container" -- bash -c "$(cat "$POD_SCRIPT_PATH")" dev-pod "$@")
+  args+=("$target" --container "$container" -- bash -c "$(pod_script)" dev-pod "$@")
   if [[ "$stdin" == true ]]; then
     kubectl "${args[@]}"
   else

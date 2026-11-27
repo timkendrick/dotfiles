@@ -2,6 +2,7 @@
 # Pod-side commands of "dev"
 # dev sends this script with each "kubectl exec" (bash -c <script> dev-pod <command> <args>), so the
 # pod runs the same version as the local machine. The tests run it locally.
+# dev prepends lib/dev/env_loader.sh to this script.
 # Records use RS (\036) as the record separator and US (\037) as the field separator.
 set -euo pipefail
 
@@ -384,27 +385,13 @@ cmd_restore() {
   rm -rf "$manifests"
 }
 
-# Export one env var per file of the mounted env secrets, as the shell does
-load_env_dirs() {
-  local dir file name
-  [[ -n "${DOTFILES_ENV_MOUNT_DIR:-}" && -d "$DOTFILES_ENV_MOUNT_DIR" ]] || return 0
-  for dir in "$DOTFILES_ENV_MOUNT_DIR"/*/; do
-    for file in "$dir"*; do
-      [[ -f "$file" ]] || continue
-      name="${file##*/}"
-      [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-      export "$name=$(cat "$file")"
-    done
-  done
-}
-
 cmd_run_hooks() {
   local root="$1"
   local trigger="$2"
   local project_hook="$3"
   shift 3
   [[ $(($# % 2)) -eq 0 ]] || die "invalid hook arguments"
-  load_env_dirs
+  load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"
   export DEV_HOOK_TRIGGER="$trigger"
   while [[ $# -gt 0 ]]; do
     log "Running the sync hook in $1: $2"
