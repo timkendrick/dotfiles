@@ -151,35 +151,48 @@ engine_resolve_project_rules() {
     fi
   done <<<"$files_text"
 
-  # Group the paths by boundary: the deepest worktree that holds the path
-  local boundaries=() worktree
-  while IFS="$US" read -r -d "$RS" _ worktree; do
-    boundaries+=("$worktree")
-  done <"$engine_dir/worktrees"
-  local path boundary candidate groups="$engine_dir/groups"
+  # Group the paths by boundary: the deepest worktree that holds the path. Group <n> has the
+  # boundary in <n>.boundary and the paths in <n>.paths. Group 0 holds the paths outside worktrees.
+  local groups="$engine_dir/groups"
   rm -rf "$groups"
   mkdir -p "$groups"
-  while IFS= read -r -d "$RS" path; do
-    boundary=""
-    for candidate in ${boundaries[@]+"${boundaries[@]}"}; do
-      # The worktree "." (a checkout at the project root) contains every path
-      if [[ ("$candidate" == . || "$path" == "$candidate"/*) && ${#candidate} -gt ${#boundary} ]]; then
-        boundary="$candidate"
-      fi
-    done
-    printf '%s\0' "$path" >>"$groups/g$(printf '%s' "$boundary" | base64_encode | tr '/+=' '_-.')"
-  done < <(record_paths "$differences")
+  record_paths "$differences" | LC_ALL=C awk -v RS="$RS" -v FS="$US" -v worktrees="$engine_dir/worktrees" -v groups="$groups" '
+    BEGIN {
+      while ((getline record < worktrees) > 0) {
+        split(record, fields, FS)
+        count++
+        worktree[count] = fields[2]
+      }
+    }
+    {
+      best = 0
+      for (i = 1; i <= count; i++) {
+        # The worktree "." (a checkout at the project root) contains every path
+        if ((worktree[i] == "." || index($0, worktree[i] "/") == 1) && (best == 0 || length(worktree[i]) > length(worktree[best]))) {
+          best = i
+        }
+      }
+      if (!(best in started)) {
+        started[best] = 1
+        printf "%s%s", (best == 0 ? "" : worktree[best]), RS >(groups "/" best ".boundary")
+      }
+      printf "%s%s", $0, RS >(groups "/" best ".paths")
+    }
+  '
 
   local repo="$engine_dir/rules-repo"
   if [[ ! -d "$repo" ]]; then
     git init --quiet "$repo"
     git -C "$repo" config core.ignorecase false
   fi
-  local group_file index eligible
-  for group_file in "$groups"/*; do
-    [[ -e "$group_file" ]] || continue
-    boundary="${group_file##*/g}"
-    boundary="$(printf '%s' "$boundary" | tr '_-.' '/+=' | base64 --decode)"
+  local index strategies_file="$engine_dir/rule-strategies"
+  for ((index = 0; index < ${#strategies[@]}; index++)); do
+    printf '%s%s' "${strategies[$index]}" "$RS"
+  done >"$strategies_file"
+  local paths_file boundary eligible status
+  for paths_file in "$groups"/*.paths; do
+    [[ -e "$paths_file" ]] || continue
+    IFS= read -r -d "$RS" boundary <"${paths_file%.paths}.boundary" || true
     : >"$repo/.git/info/exclude"
     for ((index = 0; index < ${#patterns[@]}; index++)); do
       pattern="${patterns[$index]}"
@@ -193,19 +206,26 @@ engine_resolve_project_rules() {
         echo >>"$repo/.git/info/exclude"
       fi
     done
-    local source line_number matched status=0
-    git -C "$repo" -c core.excludesFile=/dev/null check-ignore --no-index --verbose -z --non-matching --stdin \
-      <"$group_file" >"$engine_dir/check-ignore" || status=$?
+    status=0
+    tr "$RS" '\0' <"$paths_file" \
+      | git -C "$repo" -c core.excludesFile=/dev/null check-ignore --no-index --verbose -z --non-matching --stdin \
+      >"$engine_dir/check-ignore" || status=$?
     [[ "$status" -le 1 ]] || die "cannot match the file rules"
-    while IFS= read -r -d '' source && IFS= read -r -d '' line_number && IFS= read -r -d '' matched \
-      && IFS= read -r -d '' path; do
-      if [[ -z "$line_number" ]]; then
-        printf '%s%s%s%s%s%s%s%s' "$path" "$US" none "$US" "" "$US" "$boundary" "$RS"
-      else
-        strategy="${strategies[$((line_number - 1))]}"
-        printf '%s%s%s%s%s%s%s%s' "$path" "$US" "$strategy" "$US" "$STRATEGIES_PATH/$strategy" "$US" "$boundary" "$RS"
-      fi
-    done <"$engine_dir/check-ignore"
+    # Each result has the fields <source> <line number> <pattern> <path>. The line number is empty
+    # if no rule matches.
+    tr '\0' "$RS" <"$engine_dir/check-ignore" | LC_ALL=C awk -v RS="$RS" -v FS="$US" -v OFS="$US" \
+      -v strategies="$strategies_file" -v boundary="$boundary" -v strategies_path="$STRATEGIES_PATH" '
+      BEGIN {
+        while ((getline strategy < strategies) > 0) strategy_of[++count] = strategy
+      }
+      {
+        field = (NR - 1) % 4
+        if (field == 1) line_number = $0
+        if (field != 3) next
+        if (line_number == "") printf "%s%s%s%s%s%s%s%s", $0, OFS, "none", OFS, "", OFS, boundary, RS
+        else printf "%s%s%s%s%s%s%s%s", $0, OFS, strategy_of[line_number], OFS, strategies_path "/" strategy_of[line_number], OFS, boundary, RS
+      }
+    '
   done
 }
 

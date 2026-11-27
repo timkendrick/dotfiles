@@ -200,3 +200,21 @@ test_engine_human_size() {
   assert_eq "500 B" "$(human_size 500)"
   assert_eq "48.0 KB" "$(human_size 49152)"
 }
+
+# shellcheck disable=SC2034
+test_engine_project_rules_group_paths_by_worktree() {
+  work_dir=""
+  engine_init
+  printf 'repo%srepo%srepo%srepo-ws%srepo%sproject/a%s' "$US" "$RS" "$US" "$RS" "$US" "$RS" >"$engine_dir/worktrees"
+  local i
+  for ((i = 0; i < 3000; i++)); do
+    printf 'repo/f%d%srepo-ws/f%d%sproject/a/f%d%snotes/f%d%s' "$i" "$RS" "$i" "$RS" "$i" "$RS" "$i" "$RS"
+  done >"$engine_dir/differences"
+  local resolved
+  resolved="$(engine_resolve_project_rules "$engine_dir/differences" $'notes/** left\nrepo-ws/** exclude\n/project/*/** right' | tr "$RS$US" '\n|')"
+  assert_eq 12000 "$(grep -c . <<<"$resolved")"
+  assert_eq "repo/f7|none||repo" "$(grep '^repo/f7|' <<<"$resolved")"
+  assert_eq "repo-ws/f7|exclude|$STRATEGIES_PATH/exclude|repo-ws" "$(grep '^repo-ws/f7|' <<<"$resolved")"
+  assert_eq "project/a/f7|right|$STRATEGIES_PATH/right|project/a" "$(grep '^project/a/f7|' <<<"$resolved")"
+  assert_eq "notes/f7|left|$STRATEGIES_PATH/left|" "$(grep '^notes/f7|' <<<"$resolved")"
+}
