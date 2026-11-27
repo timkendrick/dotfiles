@@ -90,6 +90,9 @@ The dotfiles keep these files in `~/.local/state`, on macOS and on Linux:
 | Node REPL history | `NODE_REPL_HISTORY=~/.local/state/node/repl_history` |
 | SSH known hosts | `UserKnownHostsFile ~/.local/state/ssh/known_hosts` in `~/.ssh/config` |
 | sshd host key | `~/.local/state/dev/sshd/` (dev containers only) |
+| jj repo and workspace config | `~/.config/jj/repos` and `~/.config/jj/workspaces` link to `~/.local/state/jj/` (dev containers only) |
+
+jj stores the repo and workspace config outside the repository, in directories keyed by a random ID. A project keeps this config across restarts only with a `jj` project state entry. The default project template has one.
 
 All project containers of a namespace share one sshd host key, so the known hosts entry of one project container is valid for all of them.
 

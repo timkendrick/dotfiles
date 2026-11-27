@@ -22,6 +22,13 @@ files:
     strategy: exclude
 # Persisted `~/.local/state` directories and merge rules
 state:
+  - name: jj
+    files:
+      # Persist repo config (keyed by locally-generated repo ID) across container restarts
+      - pattern: /repos/**
+        strategy: exclude
+      - pattern: /workspaces/**
+        strategy: exclude
   - name: nvim
     files:
       # Store command history, registers and marks
