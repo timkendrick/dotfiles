@@ -38,6 +38,14 @@ state:
         strategy: exclude
       - pattern: /workspaces/**
         strategy: exclude
+  - name: mise
+    files:
+      # Persist ephemeral state across container restarts
+      - pattern: /**
+        strategy: exclude
+      # Persist project trust across state merges
+      - pattern: /trusted-configs/
+        strategy: left-else-right
   - name: nvim
     files:
       # Store command history, registers and marks
