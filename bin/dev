@@ -118,7 +118,9 @@ Project commands:
   project delete --project <name> [--keep-volume] [--yes]
                              Delete the project resources
   project start --project <name> [options]
-                             Start the project container, or apply changed settings to it
+                             Start the project container, or apply changed settings to it. The
+                             container runs the startup hook of the project before its SSH server
+                             starts, and the shutdown hook when it stops.
       --ssh-port <port>        Expose the SSH server on <port> through a LoadBalancer service.
                                Set to 0 to remove the service.
   project stop --project <name>
@@ -152,8 +154,9 @@ Project commands:
                                Remove the key with <fingerprint> (as "list" prints it)
       list                     Print the fingerprint, the type and the comment of each key
   project hook <hook> --project <name> [--worktree <path>]...
-                             Run a hook (sync) in all worktrees, or in the worktrees of the
-                             --worktree options (paths relative to the project root)
+                             Run a hook of the project. sync runs in all worktrees, or in the
+                             worktrees of the --worktree options (paths relative to the project
+                             root). startup and shutdown run in the running project container.
   project checkout add --project <name> --path <path> --vcs <vcs> --url <url> [--options <json>]
                        [--overwrite]
       --options <json>         Options object of the VCS adapter, stored as checkouts[].options.

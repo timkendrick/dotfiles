@@ -222,7 +222,8 @@ Fields of `project`:
 
 - `env`: env vars of the project container. Values must be strings. A leading `~/` becomes the home directory of the container. `${PROJECT_DIR}` becomes the project root, and `${PROJECT_NAME}` becomes the project name. The config keeps these placeholders, so it does not contain the project name. In the example, the project container of `grfn` gets `PI_CODING_AGENT_SESSION_DIR=/Users/<user>/projects/grfn/.pi/agent/sessions`.
 - `secrets`: other Secrets of the namespace. Each key becomes an env var in new shells, as for `dev-env`.
-- `hooks.sync`: the project sync hook.
+- `hooks.sync`: the project sync hook (see [Sync hooks](#sync-hooks)).
+- `hooks.startup` and `hooks.shutdown`: the lifecycle hooks of the project container (see [Lifecycle hooks](#lifecycle-hooks)).
 - `checkouts`: the VCS repositories of the project. `path` is relative to the project root. `vcs` is `jj` or `git`. `url` identifies the remote. `options` holds the options of the VCS adapter (see [Adapter options](#adapter-options)).
 
 Validation is strict. `dev` rejects unknown fields, missing required fields and wrong types.
@@ -261,11 +262,12 @@ dev project delete --project grfn [--keep-volume]
 - `create` does not clone the checkouts of the template. It prints a `checkout sync` command for each of them. Add the public key to the git hosts before you run them.
 - `edit` validates the result. On an error, it reopens the editor with the errors at the top.
 - `edit` regenerates the project Deployment only if the `project` key or the project state names changed. A change to the file rules or the state rules applies at the next merge, handoff or backup.
-- If the change restarts the running project container, `edit` prints the difference and waits for Enter. Ctrl+C discards the change. `--yes` skips the wait. A change to `env`, `secrets` or the project state names restarts the container. A change to `hooks` or `checkouts` does not.
+- If the change restarts the running project container, `edit` prints the difference and waits for Enter. Ctrl+C discards the change. `--yes` skips the wait. A change to `env`, `secrets`, `hooks.startup`, `hooks.shutdown` or the project state names restarts the container. A change to `hooks.sync` or `checkouts` does not.
 - `start` creates or updates the project Deployment, and waits for the container. It runs the image of the last `dev image build`.
 - `start --ssh-port <port>` exposes the SSH server through a load balancer. `--ssh-port 0` removes it.
 - `stop` scales the Deployment to zero. The volume and the config remain.
 - `restart` replaces the container. It applies the current image, state config and settings.
+- `start`, `stop` and `restart` print the output of the shutdown hook of a container that they stop or replace. `start` and `restart` print a warning if the startup hook fails. See [Lifecycle hooks](#lifecycle-hooks).
 - A change to the `project` key or the project state names restarts a running container. A stopped container uses the new config at the next `start`.
 - `delete` deletes the project resources and the SSH host entry. It prints the public key of the SSH identity, so that you can remove it from remote git hosts. It waits 10 seconds before it deletes the volume. Press Ctrl+C to abort, or use `--yes` to skip the wait. `--keep-volume` keeps the volume.
 
@@ -415,6 +417,50 @@ dev project hook sync --project grfn --worktree grfn-feat    # only the listed w
 ```
 
 `checkout add` runs the checkout sync hook in the new worktree. It does not run the project sync hook.
+
+### Lifecycle hooks
+
+The lifecycle hooks start and stop the services of a project together with the project container. For example, a project can start its database with Docker Compose:
+
+```yaml
+project:
+  hooks:
+    startup: docker compose up -d
+    shutdown: docker compose down
+```
+
+- The startup hook (`hooks.startup`) runs each time the project container starts. The start can come from `dev project start`, `dev project restart`, a config change, a crash or a node restart.
+- The shutdown hook (`hooks.shutdown`) runs each time the cluster stops the project container. The stop can come from `dev project stop`, `dev project restart`, a config change, an eviction or a node drain.
+
+Both hooks run once, in the project root, with bash. They get the env vars of the project container, including the mounted Secrets and `DEV_PROJECT_NODE_PATH`. `DEV_HOOK_TRIGGER` is `start` for the startup hook, `stop` for the shutdown hook, and `manual` for `dev project hook`.
+
+The project container starts in these steps:
+
+1. Register the dotfiles configuration, the builder and the SSH identity.
+2. With the `docker` and `host` engines, wait up to 60 seconds for the Docker daemon.
+3. Run the startup hook, and wait until it exits.
+4. Start the SSH server. The container is then ready, and `dev project start` returns.
+
+So the startup hook must exit. Start long-running services in the background, e.g. with `docker compose up -d` or `nohup`. A hook that does not exit blocks the SSH server, and `dev project start` stops waiting after 10 minutes.
+
+A failed startup hook does not stop the container. The SSH server starts, and `dev project start` and `dev project restart` print a warning. `dev project status` shows the result of the startup hook. The output of the startup hook is in the log of the container:
+
+```bash
+dev project logs --project grfn
+```
+
+The shutdown hook runs before the cluster sends the stop signal to the container. The hook and the stop of the SSH server must complete within 60 seconds. After that time, the cluster kills the container. `dev` commands that stop or replace the project container print the output of the shutdown hook. A failed shutdown hook does not stop the shutdown.
+
+The shutdown hook does not run if the container crashes, if the kernel kills it for lack of memory, or if the node fails.
+
+Run the hooks by hand in the running project container:
+
+```bash
+dev project hook startup --project grfn
+dev project hook shutdown --project grfn
+```
+
+Helper pods do not run the lifecycle hooks.
 
 ## Ports
 
@@ -691,7 +737,8 @@ dev project handoff --project grfn --from colima-k8s --to fortress-dev [--dry-ru
 `status` checks whether a handoff from one replica would succeed. It prints these sections:
 
 - `State`: `Running` or `Stopped`.
-- `Ephemeral files`: the files in the home directory that a stop or restart loses. These are files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories and the project state directories. The list holds only files that changed after the container setup. Use it to find tools to persist.
+- `Startup hook` (only for a running container): `None` without a startup hook, `Running` while it runs, `OK`, or `Failed` with the exit status.
+- `Ephemeral files`: the files in the home directory that a stop or restart loses. These are files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories and the project state directories. The list holds only files that changed after the container setup, including the files that the startup hook writes. Use it to find tools to persist.
 - `Checkouts`: the adapter findings and the worktrees outside the project root.
 - `Untracked files (no project sync rules)`: the untracked files that match no rule.
 - `Unmatched state files (no project state rules)`: the project state files that match no rule.
@@ -706,6 +753,8 @@ Example output of `status` for a running project container:
 ```
 State:
   Running
+Startup hook:
+  OK
 Ephemeral files (relative to /Users/tkendrick):
   .local/state/mise/                           3 files
   .config/gh/hosts.yml
@@ -1059,4 +1108,5 @@ When a Dev Container starts, it registers the dotfiles configuration in the home
 - A project container loses tools that `mise use` adds when it restarts. Add the tools to `config/mise/mise.toml` and run `dev image build` instead.
 - A project container loses nvim plugins, Mason packages and tree-sitter parsers that nvim installs or updates at runtime when it restarts. Change the nvim config or `lazy-lock.json` and run `dev image build` instead.
 - A project container loses the caches in `~/.cache` when it restarts.
+- The shutdown hook does not run if the project container crashes, if the kernel kills it for lack of memory, or if the node fails. The shutdown hook gets less than 60 seconds.
 - The `sandbox` command has no effect on Linux. It runs the command without restrictions.

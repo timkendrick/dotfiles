@@ -134,7 +134,7 @@ _dev() {
         "project env") _values subcommand list get set unset import edit; return ;;
         "project ssh-identity") _values subcommand rotate set show; return ;;
         "project ssh-authorized-key") _values subcommand add remove list; return ;;
-        "project hook") _values hook sync; return ;;
+        "project hook") _values hook sync startup shutdown; return ;;
       esac
       ;;
     3)
