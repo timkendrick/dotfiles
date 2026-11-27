@@ -22,6 +22,15 @@ files:
     strategy: exclude
 # Persisted `~/.local/state` directories and merge rules
 state:
+  # Persist herdr sessions across container restarts
+  - name: herdr
+    files:
+      - pattern: /**
+        strategy: exclude
+  - name: herdr-automatic-rename
+    files:
+      - pattern: /**
+        strategy: exclude
   - name: jj
     files:
       # Persist repo config (keyed by locally-generated repo ID) across container restarts
