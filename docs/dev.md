@@ -308,8 +308,9 @@ Run an adapter with `--help` for the exact formats. `check` prints one finding p
 | `unpushed` | `refuse` | jj, git | A commit is not pushed |
 | `dirty` | `refuse` | jj, git | Uncommitted changes: a non-empty working-copy commit, or a dirty worktree |
 | `conflicts` | `refuse` | jj, git | Conflicted commits or unmerged index entries |
-| `divergent` | `refuse` | jj | One change ID on more than one visible commit |
 | `stash` | `warn` | git | A stash stays on the source |
+
+jj divergence is not a finding. Without `unpushed` and `dirty` findings, every visible commit is either pushed or an empty working-copy commit. A fetch on the target reproduces the divergence of pushed commits. The restore replaces the working-copy commits. So a handoff loses no divergent work of the source.
 
 A commit is pushed if a ref of the configured remote reaches it. The configured remote is the remote whose URL equals the checkout `url` exactly. `check` fetches from that remote first.
 
@@ -740,7 +741,7 @@ Project handoff does not sync the shared state. Use `dev namespace state handoff
 
 ### Override flags
 
-`--allow <kind>[,<kind>...]` overrides refusals of the named kinds. The flag can repeat. Each refusal names its kind. The adapter finding kinds (`unpushed`, `dirty`, `conflicts`, `divergent`) refuse on the source. dev defines these kinds:
+`--allow <kind>[,<kind>...]` overrides refusals of the named kinds. The flag can repeat. Each refusal names its kind. The adapter finding kinds (`unpushed`, `dirty`, `conflicts`) refuse on the source. dev defines these kinds:
 
 | Kind | Meaning |
 | --- | --- |

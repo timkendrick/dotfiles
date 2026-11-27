@@ -245,10 +245,6 @@ cmd_check() {
   if [[ "$count" -gt 0 ]]; then
     finding conflicts refuse "$count conflicted commits"
   fi
-  count="$(revset_count "$path" 'divergent()')"
-  if [[ "$count" -gt 0 ]]; then
-    finding divergent refuse "$count divergent commits"
-  fi
 }
 
 cmd_worktrees() {

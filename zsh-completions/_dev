@@ -96,7 +96,7 @@ _dev() {
     --config-strategy|--files-strategy) _dev_executables merge-strategies strategy; return ;;
     --container) _values container dev buildkitd dockerd docker-proxy prepare-volumes; return ;;
     --engine) _values engine buildkit docker host; return ;;
-    --allow) _values -s , kind unpushed dirty conflicts divergent external-worktree target-loss checkout-removal rename; return ;;
+    --allow) _values -s , kind unpushed dirty conflicts external-worktree target-loss checkout-removal rename; return ;;
     --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret) return ;;
   esac
 
