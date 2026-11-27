@@ -51,6 +51,8 @@ ssh grfn.tkendrick.colima-k8s.k8s
 
 The SSH connection goes through `kubectl`, so it needs no open ports. `dev project create` authorizes your default public key (e.g. `~/.ssh/id_ed25519.pub`) for SSH logins. See [SSH keys](#ssh-keys). On macOS, the SSH connection also forwards the clipboard: `pbcopy` and `pbpaste` in the dev container use the local clipboard (this requires `socat` locally).
 
+SSH logins and `dev project shell` start in the project root. A command that `ssh` runs, e.g. `ssh grfn.tkendrick.colima-k8s.k8s ls`, runs in the home directory. The `.zlogin` of the dotfiles changes to the project root when a login shell starts in the home directory.
+
 ## Home directory
 
 The home directory of a project container is part of the container filesystem: the image contents plus a writable layer. Kubernetes discards the writable layer when it recreates the container. So the home directory resets to the image contents on each restart, and a restart loses every file outside the volumes below.

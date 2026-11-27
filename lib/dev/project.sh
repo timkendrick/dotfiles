@@ -893,7 +893,7 @@ cmd_project_shell() {
   exec kubectl ${kube_args[@]+"${kube_args[@]}"} --namespace "$namespace" exec --stdin --tty \
     "deployment/$(project_resource "$name")" --container dev -- \
     env "TERM=${TERM:-xterm-256color}" "COLORTERM=${COLORTERM:-}" \
-    zsh -c 'cd "$DEV_PROJECT_ROOT" && exec zsh --login'
+    zsh --login
 }
 
 cmd_project_port_forward() {
