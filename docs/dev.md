@@ -467,6 +467,22 @@ dev project hook shutdown --project grfn
 
 Helper pods do not run the lifecycle hooks.
 
+## Copy files
+
+Copy files with `scp`, `sftp` or `rsync` through the SSH host of the project container:
+
+```bash
+scp ./notes.md grfn.tkendrick.colima-k8s.k8s:projects/grfn/            # local to container
+scp grfn.tkendrick.colima-k8s.k8s:projects/grfn/out.csv .              # container to local
+rsync -a ./data/ grfn.tkendrick.colima-k8s.k8s:projects/grfn/data/     # copy only changed files
+sftp grfn.tkendrick.colima-k8s.k8s                                     # interactive session
+```
+
+- Relative remote paths start in the home directory, not in the project root.
+- Copy files into the project root. A restart loses files elsewhere in the home directory (see [Home directory](#home-directory)).
+- The project container must run, because the copy uses its SSH server.
+- `rsync` must exist on the local machine too. macOS provides it.
+
 ## Ports
 
 Forward local ports to ports of a project container. The forwarding runs until you press Ctrl-C:
