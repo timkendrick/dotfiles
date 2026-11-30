@@ -106,14 +106,25 @@ report_findings() {
 }
 
 # Print a section with the findings of the adapter checks and the external worktrees of a project
-# replica. The output of the VCS tools appears below the header.
-# Usage: report_checks_section <title> <endpoint> <definition> <label> <refusal-mode>
+# replica. With <project>, also print the differences between the checkout options and the
+# repository config. The output of the VCS tools appears below the header.
+# Usage: report_checks_section <title> <endpoint> <definition> <label> <refusal-mode> [<project>]
 report_checks_section() {
   local title="$1"
-  shift
+  local endpoint="$2"
+  local definition="$3"
+  local label="$4"
+  local mode="$5"
+  local project="${6:-}"
   section_header "$title"
   local items
-  items="$(report_checks "$@"; report_external_worktrees "$@")" || exit 1
+  items="$(
+    report_checks "$endpoint" "$definition" "$label" "$mode"
+    report_external_worktrees "$endpoint" "$definition" "$label" "$mode"
+    if [[ -n "$project" ]]; then
+      report_option_checks "$endpoint" "$definition" "$label" "$project"
+    fi
+  )" || exit 1
   section_items "$items" "No issues"
 }
 
@@ -130,6 +141,27 @@ report_checks() {
     return
   fi
   report_findings "$checks" "$label" "$mode"
+}
+
+# Print the differences between the checkout options of a project definition and the repository
+# config of a project replica, with the command that applies the options. Records no refusals.
+# Usage: report_option_checks <endpoint> <definition> <label> <project>
+report_option_checks() {
+  local endpoint="$1"
+  local definition="$2"
+  local label="$3"
+  local project="$4"
+  local checks
+  if ! checks="$(with_indented_stderr call_with_lines endpoint_exec "$endpoint" option-checks "$(endpoint_root "$endpoint")" \
+    -- checkout_restore_args "$definition")"; then
+    check_failed "cannot check the checkout options of $label"
+    return
+  fi
+  local checkout kind severity detail
+  while IFS="$US" read -r -d "$RS" checkout kind severity detail; do
+    printf '%-12s %-16s %-8s %s: run "dev project checkout sync --project %s --path %s"\n' \
+      "$checkout" "$kind" "$severity" "$detail" "$project" "$checkout"
+  done < <(printf '%s' "$checks")
 }
 
 # Print the findings of a restore of manifest records on a project replica
@@ -256,7 +288,7 @@ cmd_project_status() {
   fi
   print_section "Ephemeral files (relative to $(user_home))" "$lost_files"
   open_project_endpoint "$name" endpoint
-  report_checks_section Checkouts "$endpoint" "$definition" "$label" source
+  report_checks_section Checkouts "$endpoint" "$definition" "$label" source "$name"
 
   engine_init
   section_header "$(unmatched_title project)"
@@ -421,10 +453,16 @@ cmd_project_merge() {
   [[ "$mode" == merge ]] || report_check_failures=true
   local items
   section_header "Checkouts (left, $opt_left)"
-  items="$(report_checks "$left" "$definition" left report)" || exit 1
+  items="$(
+    report_checks "$left" "$definition" left report
+    [[ "$mode" == merge ]] || report_option_checks "$left" "$definition" left "$name"
+  )" || exit 1
   section_items "$items" "No issues"
   section_header "Checkouts (right, $opt_right)"
-  items="$(report_checks "$right" "$definition" right report)" || exit 1
+  items="$(
+    report_checks "$right" "$definition" right report
+    [[ "$mode" == merge ]] || report_option_checks "$right" "$definition" right "$name"
+  )" || exit 1
   section_items "$items" "No issues"
 
   local files_engine state_engine refused=false

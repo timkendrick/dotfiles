@@ -353,6 +353,7 @@ Each checkout uses the VCS adapter that its `vcs` field names. An adapter is an 
 | `check-restore <path> <url> <manifest-file>` | Fetch, and print the findings of a restore of the manifest |
 | `restore <path> <url> <manifest-file> <options>` | Fetch, apply the options, recreate missing worktrees, and move each worktree to its recorded commit. Print the changed worktrees |
 | `options <path> <url>` | Print the options that the repository config implies |
+| `check-options <path> <url> <options>` | Print the differences between the options and the repository config, in the format of `check` |
 | `validate-options <options>` | Print the errors of an options object |
 
 Run an adapter with `--help` for the exact formats. `check` prints one finding per line as `<kind> TAB <severity> TAB <detail>`:
@@ -387,6 +388,14 @@ The manifests record:
 
 A restore of a jj workspace starts a new empty working-copy commit on the recorded parents. A restore preserves commits, bookmarks, branches and jj change IDs. It loses the jj operation log and the evolution log.
 
+`check-options` prints findings in the format of `check`:
+
+| Kind | Severity | Adapters | Meaning |
+| --- | --- | --- | --- |
+| `options` | `warn` | jj | The repository config does not match the `track` option (see [Adapter options](#adapter-options)) |
+
+The git adapter stores no options, so it prints no findings.
+
 #### Adapter options
 
 `checkouts[].options` is a mapping that dev passes to the adapter as JSON. Each adapter validates its own options when dev stores the project config.
@@ -401,7 +410,9 @@ A `track` entry is a jj [string pattern](https://docs.jj-vcs.dev/latest/revsets/
 1. tracks the remote bookmarks that match an entry.
 2. sets the repository config `remotes.<remote>.auto-track-bookmarks` to the entries, so that jj also tracks matching bookmarks that a later fetch creates. This replaces an earlier value.
 
-If jj rejects a pattern, the adapter prints a warning and leaves the config unchanged. `checkout adopt` reads the repository value of `remotes.<remote>.auto-track-bookmarks` into a single `track` entry.
+Without `track` entries, a clone or restore unsets `remotes.<remote>.auto-track-bookmarks`. If jj rejects a pattern, the adapter prints a warning and leaves the config unchanged.
+
+The repository config can stop matching the `track` option, for example when a container loses the jj repository config. Then a plain `jj git fetch` does not track the new matching bookmarks. `dev project status` and `dev project diff` report such a checkout with an `options` finding. Run `dev project checkout sync` for the checkout to apply the options again. `checkout adopt` reads the repository value of `remotes.<remote>.auto-track-bookmarks` into a single `track` entry.
 
 Helper pods run git with `StrictHostKeyChecking=accept-new`, because nobody can confirm a host key prompt there.
 
@@ -762,7 +773,7 @@ dev project handoff --project grfn --from colima-k8s --to fortress-dev [--dry-ru
 - `State`: `Running` or `Stopped`.
 - `Startup hook` (only for a running container): `None` without a startup hook, `Running` while it runs, `OK`, or `Failed` with the exit status.
 - `Ephemeral files`: the files in the home directory that a stop or restart loses. These are files outside the volumes, and files in `~/.local/state` outside the persisted subdirectories and the project state directories. The list holds only files that changed after the container setup, including the files that the startup hook writes. Use it to find tools to persist.
-- `Checkouts`: the adapter findings and the worktrees outside the project root.
+- `Checkouts`: the adapter findings, the worktrees outside the project root, and the `options` findings with the `checkout sync` command that fixes them. An `options` finding does not block a handoff.
 - `Untracked files (no project sync rules)`: the untracked files that match no rule.
 - `Unmatched state files (no project state rules)`: the project state files that match no rule.
 - `Handoff`: `Ready from <side>`, or `Blocked from <side>` with each reason. A running container blocks a handoff.
@@ -819,7 +830,7 @@ Total:
   2 files to sync, 36.0 KB
 ```
 
-`merge` reconciles the project config, the untracked files and the project state of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse. If the checks of the checkouts fail, `diff` shows `Check failed` in the `Checkouts` section, prints the plan, and exits with a non-zero status. `merge`, `handoff`, backups and `checkout sync` stop at a failed check.
+`merge` reconciles the project config, the untracked files and the project state of two replicas. It does not touch the checkouts: push and fetch through the VCS for those. After the merge, each side runs the sync hooks of its changed worktrees. `diff` prints the plan of a merge and changes nothing. It exits with a non-zero status if a merge would refuse. The `Checkouts` sections of `diff` also list the `options` findings of each side, as in `status`. If the checks of the checkouts fail, `diff` shows `Check failed` in the `Checkouts` section, prints the plan, and exits with a non-zero status. `merge`, `handoff`, backups and `checkout sync` stop at a failed check.
 
 The keys of the project config are resolved first:
 

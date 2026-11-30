@@ -32,6 +32,9 @@ Subcommands:
                                    Fetch, and print the findings of a restore of <manifest>, in the
                                    format of check
   options <path> <url>             Print the options that the repository config implies, as JSON
+  check-options <path> <url> <options>
+                                   Print the differences between <options> and the repository
+                                   config, as findings in the format of check
   validate-options <options>       Print the errors of an options object, one per line
 
 Options object (JSON):
@@ -40,6 +43,7 @@ Options object (JSON):
                                    of the remote, and set the repository config
                                    remotes.<remote>.auto-track-bookmarks to the patterns, so that
                                    jj also tracks matching bookmarks that a later fetch creates.
+                                   Without patterns, they unset this config.
   branch                           Target bookmark of remote-manifest (default: the default branch
                                    of the remote)
 
@@ -109,15 +113,34 @@ auto_track_key() {
   echo "remotes.$(quoted_string "$1").auto-track-bookmarks"
 }
 
+# Print the bookmark tracking expression of the "track" patterns of an options object, or nothing
+track_expression() {
+  jq --raw-output '.track // [] | map("(\(.))") | join(" | ")' <<<"$1"
+}
+
+# Print the bookmark tracking expression in the repository config of a remote, or nothing
+configured_track_expression() {
+  local path="$1"
+  local remote="$2"
+  jj_read "$path" config list --repo -T 'value.as_string()' "$(auto_track_key "$remote")" 2>/dev/null \
+    || die "cannot read the config $(auto_track_key "$remote")"
+}
+
 # Track the remote bookmarks that match the "track" patterns of an options object, and store the
-# patterns in the repository config. Log a warning if jj rejects the patterns.
+# patterns in the repository config. Without patterns, unset the config. Log a warning if jj
+# rejects the patterns.
 apply_track() {
   local path="$1"
   local remote="$2"
   local options="$3"
   local expression
-  expression="$(jq --raw-output '.track // [] | map("(\(.))") | join(" | ")' <<<"$options")"
-  [[ -n "$expression" ]] || return 0
+  expression="$(track_expression "$options")"
+  if [[ -z "$expression" ]]; then
+    if [[ -n "$(configured_track_expression "$path" "$remote")" ]]; then
+      jj --repository "$path" config unset --repo "$(auto_track_key "$remote")"
+    fi
+    return 0
+  fi
   if ! jj --repository "$path" bookmark track "$expression" --remote "exact:$remote" >/dev/null 2>&1; then
     log "Warning: cannot track the bookmarks of $remote that match: $expression"
     return 0
@@ -310,9 +333,28 @@ cmd_options() {
   local url="$2"
   local remote patterns
   remote="$(remote_name "$path" "$url")"
-  patterns="$(jj_read "$path" config list --repo -T 'value.as_string()' "$(auto_track_key "$remote")" 2>/dev/null)" \
-    || die "cannot read the config $(auto_track_key "$remote")"
+  patterns="$(configured_track_expression "$path" "$remote")"
   jq --null-input --compact-output --arg patterns "$patterns" 'if $patterns == "" then {} else {track: [$patterns]} end'
+}
+
+cmd_check_options() {
+  local path="$1"
+  local url="$2"
+  local options="$3"
+  local remote key expected actual
+  remote="$(remote_name "$path" "$url")"
+  key="$(auto_track_key "$remote")"
+  expected="$(track_expression "$options")"
+  actual="$(configured_track_expression "$path" "$remote")"
+  if [[ "$actual" == "$expected" ]]; then
+    return
+  elif [[ -z "$actual" ]]; then
+    finding options warn "$key is unset, expected $(quoted_string "$expected")"
+  elif [[ -z "$expected" ]]; then
+    finding options warn "$key is $(quoted_string "$actual"), expected unset"
+  else
+    finding options warn "$key is $(quoted_string "$actual"), expected $(quoted_string "$expected")"
+  fi
 }
 
 cmd_validate_options() {
@@ -448,7 +490,7 @@ case "$subcommand" in
   -h|--help) usage; exit 0 ;;
   detect|remotes|worktrees|files|validate-options) [[ $# -eq 1 ]] || { usage >&2; exit 1; } ;;
   check|manifest|options) [[ $# -eq 2 ]] || { usage >&2; exit 1; } ;;
-  clone|remote-manifest|check-restore) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
+  clone|remote-manifest|check-restore|check-options) [[ $# -eq 3 ]] || { usage >&2; exit 1; } ;;
   restore) [[ $# -eq 4 ]] || { usage >&2; exit 1; } ;;
   *) log "Unknown subcommand: $subcommand"; usage >&2; exit 1 ;;
 esac

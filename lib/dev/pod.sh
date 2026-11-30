@@ -37,6 +37,10 @@ Commands:
   checks <root> [<checkout> <vcs> <url>]...
                                 Print "<checkout> US <kind> US <severity> US <detail> RS" for each
                                 finding of each existing checkout
+  option-checks <root> [<checkout> <vcs> <url> <options>]...
+                                Print "<checkout> US <kind> US <severity> US <detail> RS" for each
+                                difference between the options and the repository config of each
+                                existing checkout
   manifests <root> [<checkout> <vcs> <url>]...
                                 Print "<checkout> US <manifest> RS" for each existing checkout
   ensure-checkout <root> <path> <vcs> <url> <options>
@@ -285,6 +289,19 @@ print_checks() {
 
 cmd_checks() {
   for_checkouts 3 print_checks "$@"
+}
+
+print_option_checks() {
+  local root="$1"
+  local checkout="$2"
+  local vcs="$3"
+  local url="$4"
+  local options="$5"
+  print_findings "$checkout" "$vcs" check-options "$root/$checkout" "$url" "$options"
+}
+
+cmd_option_checks() {
+  for_checkouts 4 print_option_checks "$@"
 }
 
 print_manifest() {
@@ -582,6 +599,7 @@ case "$command" in
   remove-root-checkout) cmd_remove_root_checkout "$@" ;;
   worktrees) cmd_worktrees "$@" ;;
   checks) cmd_checks "$@" ;;
+  option-checks) cmd_option_checks "$@" ;;
   manifests) cmd_manifests "$@" ;;
   ensure-checkout) cmd_ensure_checkout "$@" ;;
   remote-manifest) cmd_remote_manifest "$@" ;;

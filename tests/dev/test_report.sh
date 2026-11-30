@@ -117,6 +117,24 @@ test_report_status_reads_no_file_content() {
   assert_contains "$(cat calls)" " scan-project "
 }
 
+# shellcheck disable=SC2329
+test_report_status_option_drift() {
+  setup_project_status
+  setup_vcs
+  push_branches main
+  jj git clone --quiet "$remote_url" root/repo 2>/dev/null
+  project_document() {
+    printf 'project:\n  checkouts:\n    - path: repo\n      vcs: jj\n      url: %s\n      options:\n        track: [main]\nfiles: []\n' "$remote_url"
+  }
+  local output
+  output="$(cmd_project_status demo 2>/dev/null)"
+  assert_contains "$output" "Checkouts:
+  repo         options          warn     remotes.\"origin\".auto-track-bookmarks is unset, expected \"(main)\": run \"dev project checkout sync --project demo --path repo\"
+Untracked files"
+  assert_contains "$output" "Handoff:
+  Ready from ctx/ns"
+}
+
 test_report_status_blocked() {
   setup_project_status
   stub_running=true

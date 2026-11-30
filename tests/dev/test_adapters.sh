@@ -215,6 +215,39 @@ next" "$(tracked_bookmarks repo)"
   assert_eq "(next)" "$(jj -R repo config get remotes.origin.auto-track-bookmarks)"
 }
 
+test_adapter_jj_restore_unsets_tracking() {
+  setup_vcs
+  push_branches main next
+  adapter jj clone "$remote_url" repo '{"track":["next"]}' 2>/dev/null
+  assert_eq "(next)" "$(jj -R repo config get remotes.origin.auto-track-bookmarks)"
+  echo "dev-vcs-manifest jj 1" >manifest
+  adapter jj restore repo "$remote_url" manifest '{}' >/dev/null 2>&1
+  assert_status 1 jj -R repo config get remotes.origin.auto-track-bookmarks
+}
+
+test_adapter_jj_check_options() {
+  setup_vcs
+  push_branches main
+  jj git clone --quiet "$remote_url" repo 2>/dev/null
+  local key='remotes."origin".auto-track-bookmarks'
+  assert_eq "" "$(adapter jj check-options repo "$remote_url" '{}')" "no patterns and no config"
+  assert_eq "$(printf 'options\twarn\t%s is unset, expected "(main) | (glob:task/*)"' "$key")" \
+    "$(adapter jj check-options repo "$remote_url" '{"track":["main","glob:task/*"]}')" "missing config"
+  jj -R repo config set --repo remotes.origin.auto-track-bookmarks '"(main) | (glob:task/*)"'
+  assert_eq "" "$(adapter jj check-options repo "$remote_url" '{"track":["main","glob:task/*"]}')" "matching config"
+  assert_eq "$(printf 'options\twarn\t%s is "(main) | (glob:task/*)", expected "(main)"' "$key")" \
+    "$(adapter jj check-options repo "$remote_url" '{"track":["main"]}')" "different config"
+  assert_eq "$(printf 'options\twarn\t%s is "(main) | (glob:task/*)", expected unset' "$key")" \
+    "$(adapter jj check-options repo "$remote_url" '{}')" "config without patterns"
+}
+
+test_adapter_git_check_options() {
+  setup_vcs
+  push_branches main
+  git clone --quiet "$remote_url" git-repo 2>/dev/null
+  assert_eq "" "$(adapter git check-options git-repo "$remote_url" '{}')"
+}
+
 test_adapter_jj_invalid_track_pattern() {
   setup_vcs
   push_branches main
