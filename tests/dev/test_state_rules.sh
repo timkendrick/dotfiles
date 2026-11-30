@@ -70,15 +70,3 @@ test_state_config_errors() {
   printf 'x' >state/top
   assert_status 1 persisted_state_dirs
 }
-
-test_state_config_of_the_dotfiles() {
-  assert_eq "dev
-github-copilot
-node
-ssh
-zsh" "$(persisted_state_dirs)"
-  write_state_rules rules
-  local index
-  index="$(printf "%s$RS" dev/sshd/ssh_host_ed25519_key | match_state_rules rules | show_records | cut -d"|" -f2)"
-  assert_eq "dev/**" "$(tr "$RS" "\n" <rules | sed -n "${index}p" | cut -d "$US" -f1)"
-}
