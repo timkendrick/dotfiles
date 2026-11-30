@@ -27,13 +27,13 @@ Each user gets a namespace named after the user (e.g. `tkendrick`). Use `--names
 Set up the namespace, build the image in the cluster, create a project, and start its container:
 
 ```bash
-dev namespace setup --engine buildkit --node <node>
+dev namespace setup --engine buildkit --cluster-access none --node <node>
 dev image build
 dev project create --project grfn --storage 50Gi
 dev project start --project grfn
 ```
 
-`dev namespace setup` stores the namespace settings and starts the registry, except with the `host` engine. The other commands refuse to run until the setup is done. `--node` is required only when the cluster has more than one node. All the pods run on this node. See [Namespace setup](#namespace-setup).
+`dev namespace setup` stores the namespace settings and starts the registry, except with the `host` engine. The other commands refuse to run until the setup is done. `--cluster-access` sets the Kubernetes API access of the project containers. `--node` is required only when the cluster has more than one node. All the pods run on this node. See [Namespace setup](#namespace-setup).
 
 `dev image build` builds the image in a BuildKit builder pod and pushes it to the registry. It removes the builder pod after the build. Use `--retain-builder` to keep it for debugging. With the `host` engine, the Docker daemon of the node builds the image, without a builder pod. See [The `host` engine](#the-host-engine).
 
@@ -893,7 +893,7 @@ With `--allow unpushed`, the restore moves a git branch to its remote-tracking b
 
 ### Helper pods
 
-A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It also mounts the project state directories. It has no engine sidecar, no cache volume and no state volume of the namespace, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
+A helper pod runs sync work for a stopped project. It has the image, the project volume, the Secrets and the SSH identity of the project container. It also mounts the project state directories. It has no engine sidecar, no cache volume, no state volume of the namespace and no cluster access, and it runs no SSH server. `dev` deletes the helper pod when the command exits.
 
 `status`, `diff` and the checkout commands run in the project container if it runs, and in a helper pod otherwise.
 
@@ -949,21 +949,22 @@ The backup file is a gzip tarball with a `manifest.json` that names the format v
 Run `dev namespace setup` once for each namespace before the other commands:
 
 ```bash
-dev namespace setup --engine buildkit|docker|host [--node <node>] [--registry-port <port>]
+dev namespace setup --engine buildkit|docker|host --cluster-access none|namespace|cluster [--node <node>] [--registry-port <port>]
 ```
 
 The setup does these steps:
 
-1. Check that the namespace has no `dev-settings` ConfigMap, `registry` Deployment or `registry` Service that `dev` did not create. The setup refuses otherwise, and changes nothing.
+1. Check that the namespace has no `dev-settings` ConfigMap, `registry` Deployment, `registry` Service or cluster access resources that `dev` did not create. The setup refuses otherwise, and changes nothing.
 2. Create the namespace if it does not exist. Other resources in the namespace stay.
-3. Store the engine, the node, the registry port and the user name in the `dev-settings` ConfigMap.
-4. Start the registry, except with the `host` engine.
+3. Create the service account of the project containers, and bind it to the role of the cluster access level (see [Cluster access](#cluster-access)).
+4. Store the engine, the cluster access level, the context name, the node, the registry port and the user name in the `dev-settings` ConfigMap.
+5. Start the registry, except with the `host` engine.
 
-The first setup requires `--engine`. `--node` is required when the cluster has more than one node. `--registry-port` defaults to 5000.
+The first setup requires `--engine` and `--cluster-access`. A namespace without a stored cluster access level also requires `--cluster-access`. The other commands refuse to run in such a namespace. `--node` is required when the cluster has more than one node. `--registry-port` defaults to 5000.
 
-Run the setup again to change the engine. Omitted options keep their stored values. The node and the registry port are fixed after the first setup. To change them, run `dev namespace destroy` and then the setup again.
+Run the setup again to change the engine or the cluster access level. Omitted options keep their stored values. The node, the registry port and the context name are fixed after the first setup. To change them, run `dev namespace destroy` and then the setup again.
 
-A running project container keeps its engine until it restarts. The setup prints the `dev project restart` commands that apply a new engine.
+A running project container keeps its engine until it restarts. The setup prints the `dev project restart` commands that apply new settings.
 
 ### Container engines
 
@@ -1037,18 +1038,55 @@ The relay sidecar runs as root, without privileges. It mounts the Docker socket 
 
 Print the sidecar logs with `dev project logs --project <name> --container buildkitd`, `--container dockerd` or `--container docker-proxy`.
 
+### Cluster access
+
+The cluster access level decides what `kubectl` can do in the project containers. Each namespace has one level for all its projects.
+
+| Level | Role | Scope |
+| --- | --- | --- |
+| `none` | None | `kubectl` requests fail with `Forbidden` |
+| `namespace` | `admin` | The namespace of the project containers |
+| `cluster` | `cluster-admin` | The whole cluster |
+
+The project containers run as the service account `dev-project`. The setup binds it to the role of the level:
+
+- `namespace`: the RoleBinding `dev-project` in the namespace.
+- `cluster`: the ClusterRoleBinding `dev-<namespace>-project`.
+
+The setup deletes the binding of the previous level. Kubernetes checks the bindings on each request, so a running project container gets the new access at once. Helper pods run as the `default` service account and get no access.
+
+The binding of the `cluster` level requires `cluster-admin` access for the user who runs the setup.
+
+With `namespace` or `cluster`, each project container gets `~/.kube/config` when it starts. The kubeconfig has one context:
+
+- The name of the context is the context name of the first setup, e.g. `colima-k8s`. So the side names of the sync commands also work in the project container.
+- The context reaches the Kubernetes API with the service account token. `kubectl` reads each rotated token from the token file.
+- The context selects the namespace of the project container.
+
+With `none`, the project container gets no kubeconfig. A change to or from `none` adds or removes the kubeconfig at the next restart. The setup prints the `dev project restart` commands.
+
+Example: give the project containers of `tkendrick` the same access as the Mac.
+
+```bash
+dev namespace setup --cluster-access cluster
+dev project restart --project grfn                  # the command that the setup prints
+ssh grfn.tkendrick.colima-k8s.k8s kubectl get nodes
+```
+
+Use `cluster` on a cluster that you trust, for example a local cluster. With the `docker` and `host` engines, code in the project container already gets root access to the node. Use `none` or `namespace` on a shared or remote cluster.
+
 ## Namespace commands
 
 ```bash
 dev namespace setup     # store the settings and start the registry
 dev namespace status    # settings, projects, state volume and dev image tags
 dev namespace reset     # delete all projects, the state volume, and the env and plugin secrets
-dev namespace destroy   # also delete the registry and the settings
+dev namespace destroy   # also delete the registry, the cluster access and the settings
 ```
 
 With the `host` engine, the namespace has no registry. `dev namespace status` lists the dev image tags on the node, and `dev namespace destroy` removes the dev images of the namespace from the node.
 
-Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry and the settings. `dev namespace destroy` deletes only the registry that `dev` created. Both commands delete the SSH keys of the projects together with the projects.
+Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry, the cluster access and the settings. `dev namespace destroy` deletes only the registry that `dev` created. It also deletes the service account of the project containers and its bindings, including the ClusterRoleBinding outside the namespace. Both commands delete the SSH keys of the projects together with the projects.
 
 `dev namespace reset` and `dev namespace destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 

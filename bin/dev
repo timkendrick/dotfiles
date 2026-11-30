@@ -52,8 +52,8 @@ Namespace commands:
                                    node: mount project files from \$DEV_PROJECT_NODE_PATH. Code in
                                    the project container gets root access to the node. A change
                                    between host and another engine requires a new image build.
-      --cluster-access <level> Kubernetes API access of the project containers. Required for the first
-                               setup.
+      --cluster-access <level> Kubernetes API access of the project containers. Required until the
+                               namespace has a stored level.
                                  none: no access.
                                  namespace: the admin role in the namespace.
                                  cluster: the cluster-admin role in the whole cluster.

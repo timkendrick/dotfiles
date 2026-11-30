@@ -104,7 +104,7 @@ For example, with `HOME=/home/me`:
 Set up the namespace and build the dev container image in the current `kubectl` cluster:
 
 ```bash
-dev namespace setup --engine buildkit --node <node>
+dev namespace setup --engine buildkit --cluster-access none --node <node>
 dev image build
 ```
 
