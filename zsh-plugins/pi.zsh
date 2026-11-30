@@ -41,8 +41,10 @@ pi() {
     done
   fi
 
+  # Default to invoking the underlying `pi` command shadowed by this function
+  local -a executor=(command)
+
   # Prompt the user for a sandbox profile
-  local -a sandbox_prefix=()
   if (( ! bypass_sandbox_selection )); then
     local -a profiles=("${(@f)$(sandbox profile list 2>/dev/null)}")
     profiles=(${profiles:#})
@@ -50,7 +52,7 @@ pi() {
       local profile
       profile=$(printf '%s\n' "(no sandbox)" "${profiles[@]}" | fzf --header "Sandbox profile") || return
       [[ -z "$profile" ]] && return 130
-      [[ "$profile" != "(no sandbox)" ]] && sandbox_prefix=(sandbox --profile "$profile" --)
+      [[ "$profile" != "(no sandbox)" ]] && executor=(sandbox --profile "$profile" --)
     fi
   fi
 
@@ -70,5 +72,5 @@ pi() {
   fi
 
   # Execute the `pi` command with the selected model and thinking level, relaying any other arguments
-  "${sandbox_prefix[@]}" command pi "${selected_args[@]}" "$@"
+  "${executor[@]}" pi "${selected_args[@]}" "$@"
 }
