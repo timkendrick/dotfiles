@@ -41,7 +41,7 @@ _dev_command_options() {
   esac
   case "$1" in
     "image build") print -- --retain-builder --prune ;;
-    "namespace setup") print -- --engine --node --registry-port ;;
+    "namespace setup") print -- --engine --cluster-access --node --registry-port ;;
     "image prune") print -- --dry-run ;;
     "registry logs") print -- --follow ;;
     "namespace reset"|"namespace destroy") print -- --yes ;;
@@ -80,7 +80,7 @@ _dev() {
   local index
   for (( index = 2; index < CURRENT; index++ )); do
     case "$words[index]" in
-      --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
+      --kubeconfig|--context|--namespace|--engine|--cluster-access|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
         (( index++ ))
         ;;
       -*) ;;
@@ -96,6 +96,7 @@ _dev() {
     --config-strategy|--files-strategy|--state-strategy) _dev_executables merge-strategies strategy; return ;;
     --container) _values container dev buildkitd dockerd docker-proxy prepare-volumes; return ;;
     --engine) _values engine buildkit docker host; return ;;
+    --cluster-access) _values 'cluster access' none namespace cluster; return ;;
     --allow) _values -s , kind unpushed dirty conflicts external-worktree target-loss checkout-removal rename; return ;;
     --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret) return ;;
   esac

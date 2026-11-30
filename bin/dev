@@ -52,13 +52,19 @@ Namespace commands:
                                    node: mount project files from \$DEV_PROJECT_NODE_PATH. Code in
                                    the project container gets root access to the node. A change
                                    between host and another engine requires a new image build.
+      --cluster-access <level> Kubernetes API access of the project containers. Required for the first
+                               setup.
+                                 none: no access.
+                                 namespace: the admin role in the namespace.
+                                 cluster: the cluster-admin role in the whole cluster.
+                               A change applies to running project containers at once.
       --node <name>            Node to run all pods on. Required unless the cluster has one node.
       --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
   namespace status           Show the settings, the projects, the state volume and the registry tags
   namespace reset [--yes]    Delete all projects, the state volume, and the env and plugin secrets.
                              Mounted secrets are deleted only if dev created them.
-  namespace destroy [--yes]  Delete everything that reset deletes, plus the registry, the settings
-                             and the SSH host entries
+  namespace destroy [--yes]  Delete everything that reset deletes, plus the registry, the cluster
+                             access, the settings and the SSH host entries
   namespace env <subcommand> [--secret <name>]
                              Manage the namespace secrets that provide env vars to the project
                              containers
@@ -202,7 +208,8 @@ Global options:
 A side names a replica as <context>[/<namespace>]. The namespace defaults to the namespace of the
 global options.
 
-The settings of each namespace (engine, node, registry port, image tag, mounted secrets, SSH ports) are
+The settings of each namespace (engine, cluster access, context name, node, registry port, image tag,
+mounted secrets, SSH ports) are
 stored in the $SETTINGS_CONFIGMAP ConfigMap, so later commands only need --kubeconfig, --context and
 --namespace.
 
@@ -234,6 +241,8 @@ source "$LIB_PATH/endpoint.sh"
 source "$LIB_PATH/project.sh"
 # shellcheck source=lib/dev/checkout.sh
 source "$LIB_PATH/checkout.sh"
+# shellcheck source=lib/dev/access.sh
+source "$LIB_PATH/access.sh"
 # shellcheck source=lib/dev/namespace.sh
 source "$LIB_PATH/namespace.sh"
 # shellcheck source=lib/dev/env.sh
@@ -260,6 +269,7 @@ context=""
 namespace=""
 namespace_from_option=false
 opt_engine=""
+opt_cluster_access=""
 opt_node=""
 opt_registry_port=""
 opt_retain_builder=false
@@ -311,7 +321,7 @@ command_options() {
   esac
   case "$1" in
     "image build") echo "--retain-builder --prune" ;;
-    "namespace setup") echo "--engine --node --registry-port" ;;
+    "namespace setup") echo "--engine --cluster-access --node --registry-port" ;;
     "image prune") echo "--dry-run" ;;
     "registry logs") echo "--follow" ;;
     "namespace reset"|"namespace destroy") echo "--yes" ;;
@@ -376,13 +386,14 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--engine|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
+    --kubeconfig|--context|--namespace|--engine|--cluster-access|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
         --context) context="$2" ;;
         --namespace) namespace="$2"; namespace_from_option=true ;;
         --engine) opt_engine="$2" ;;
+        --cluster-access) opt_cluster_access="$2" ;;
         --node) opt_node="$2" ;;
         --registry-port) opt_registry_port="$2" ;;
         --ssh-authorized-key) opt_ssh_authorized_key="$2" ;;
@@ -455,6 +466,10 @@ esac
 case "$opt_engine" in
   ""|buildkit|docker|host) ;;
   *) die "unknown engine: $opt_engine (expected buildkit, docker or host)" ;;
+esac
+case "$opt_cluster_access" in
+  ""|none|namespace|cluster) ;;
+  *) die "unknown cluster access: $opt_cluster_access (expected none, namespace or cluster)" ;;
 esac
 
 kube_args=()

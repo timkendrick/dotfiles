@@ -351,11 +351,14 @@ save_settings() {
 
 # Exit with an error unless "dev namespace setup" stored the settings of the namespace
 require_setup() {
-  [[ -z "$(setting engine)" ]] || return 0
-  if [[ "$settings_missing" == namespace ]]; then
-    die "namespace $namespace does not exist on $(resolve_context): run \"dev namespace setup\""
+  if [[ -z "$(setting engine)" ]]; then
+    if [[ "$settings_missing" == namespace ]]; then
+      die "namespace $namespace does not exist on $(resolve_context): run \"dev namespace setup\""
+    fi
+    die "namespace $namespace of $(resolve_context) is not set up: run \"dev namespace setup\""
   fi
-  die "namespace $namespace of $(resolve_context) is not set up: run \"dev namespace setup\""
+  [[ -n "$(setting cluster-access)" ]] \
+    || die "namespace $namespace of $(resolve_context) has no cluster access setting: run \"dev namespace setup --cluster-access none|namespace|cluster\""
 }
 
 # Exit with an error unless the namespace has a built image

@@ -24,6 +24,11 @@ PROJECT_STATE_SUBPATH="state"
 # Mount path of the whole project volume in the init container of the project pods
 PROJECT_VOLUME_MOUNT="/mnt/dev-project"
 PROJECT_LABEL="dev.project"
+# Service account of the project containers, which the cluster access setting binds to a role
+PROJECT_SERVICE_ACCOUNT="dev-project"
+# ClusterRoles that the cluster access levels "namespace" and "cluster" bind
+NAMESPACE_ACCESS_ROLE="admin"
+CLUSTER_ACCESS_ROLE="cluster-admin"
 CONFIRMATION_TIMEOUT=10
 BACKUP_FORMAT_VERSION=5
 BACKUP_HELPER_POD="dev-backup"

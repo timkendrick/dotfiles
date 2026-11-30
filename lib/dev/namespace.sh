@@ -12,7 +12,7 @@ single_node() {
 # Exit with an error if the namespace has resources that dev did not create, with the names that setup uses
 check_setup_name_clashes() {
   local clashes=() resource
-  for resource in "configmap/$SETTINGS_CONFIGMAP" deployment/registry service/registry; do
+  for resource in "configmap/$SETTINGS_CONFIGMAP" deployment/registry service/registry $(cluster_access_resources); do
     if resource_exists "$resource" && ! is_dev_resource "$resource"; then
       clashes+=("$resource")
     fi
@@ -48,6 +48,11 @@ cmd_namespace_setup() {
   [[ "$port" =~ ^[0-9]+$ ]] || die "invalid registry port: $port"
   engine="${opt_engine:-$previous_engine}"
   [[ -n "$engine" ]] || die "the first setup of namespace $namespace requires --engine buildkit|docker|host"
+  local access context_name
+  access="${opt_cluster_access:-$(setting cluster-access)}"
+  [[ -n "$access" ]] || die "namespace $namespace has no cluster access setting: the setup requires --cluster-access none|namespace|cluster"
+  context_name="$(setting context-name)"
+  [[ -n "$context_name" ]] || context_name="$(resolve_context)"
   if [[ "$engine" == host ]]; then
     local runtime
     runtime="$(kubectl ${kube_args[@]+"${kube_args[@]}"} get node "$node" --output 'jsonpath={.status.nodeInfo.containerRuntimeVersion}')"
@@ -62,7 +67,10 @@ cmd_namespace_setup() {
   if [[ "$store_changes" == true && "$(engine_image_store "$previous_engine")" == node ]]; then
     remove_all_node_images || warn "some dev images remain on node $node"
   fi
+  apply_cluster_access "$access"
   set_setting engine "$engine"
+  set_setting cluster-access "$access"
+  set_setting context-name "$context_name"
   set_setting node "$node"
   set_setting registry-port "$port"
   set_setting username "$username"
@@ -76,7 +84,7 @@ cmd_namespace_setup() {
   else
     ensure_registry
   fi
-  log "Namespace $namespace runs on node $node with the $engine engine"
+  log "Namespace $namespace runs on node $node with the $engine engine and cluster access $access"
 
   [[ "$engine" != "$previous_engine" ]] || return 0
   if [[ "$store_changes" == true && -n "$previous_engine" ]]; then
@@ -98,6 +106,8 @@ cmd_namespace_status() {
   echo "Namespace:      $namespace"
   echo "Engine:         ${engine:-(not set up)}"
   echo "Node:           $(setting node)"
+  echo "Cluster access: $(setting cluster-access)"
+  echo "Context name:   $(setting context-name)"
   if uses_node_image_store; then
     echo "Registry:       (none: the Docker daemon of the node stores $(node_image_repository))"
   else
@@ -162,8 +172,9 @@ remove_infrastructure() {
     log "Deleting the dev images of namespace $namespace from node $(setting node)"
     remove_all_node_images || warn "some dev images remain on node $(setting node)"
   fi
-  log "Deleting the registry and the settings"
+  log "Deleting the registry, the cluster access and the settings"
   delete_registry
+  delete_cluster_access
   kube delete configmap --selector "$PART_OF_LABEL" >&2
 }
 
@@ -174,7 +185,7 @@ cmd_namespace_reset() {
 }
 
 cmd_namespace_destroy() {
-  confirm_deletion "This will permanently delete all projects, the state volume, the secrets, the registry and the settings of namespace $namespace"
+  confirm_deletion "This will permanently delete all projects, the state volume, the secrets, the registry, the cluster access and the settings of namespace $namespace"
   remove_user_data
   remove_infrastructure
 }

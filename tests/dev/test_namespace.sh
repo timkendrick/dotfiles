@@ -11,6 +11,7 @@ stub_namespace_setup() {
   stub_running=""
   stub_runtime="docker://28.3.3"
   opt_engine=""
+  opt_cluster_access=none
   opt_node=""
   opt_registry_port=""
   kubeconfig=""
@@ -31,6 +32,7 @@ stub_namespace_setup() {
   ensure_registry() { echo ensure_registry >>calls.txt; }
   delete_registry() { echo delete_registry >>calls.txt; }
   remove_all_node_images() { echo remove_all_node_images >>calls.txt; }
+  apply_cluster_access() { echo "apply_cluster_access $1" >>access-calls.txt; }
   save_settings() { echo "$settings_json" >saved-settings.json; }
   running_projects() { [[ -z "$stub_running" ]] || printf '%s\n' "$stub_running"; }
   whoami() { echo Tk; }
@@ -48,6 +50,46 @@ test_namespace_setup_first() {
   assert_eq only-node "$(saved_setting node)"
   assert_eq "$DEFAULT_REGISTRY_PORT" "$(saved_setting registry-port)"
   assert_eq tk "$(saved_setting username)"
+  assert_eq none "$(saved_setting cluster-access)"
+  assert_eq ctx "$(saved_setting context-name)"
+}
+
+test_namespace_setup_requires_cluster_access() {
+  stub_namespace_setup '{}'
+  opt_engine=docker
+  opt_cluster_access=""
+  assert_status 1 cmd_namespace_setup
+  stub_namespace_setup '{"engine": "docker", "node": "n1", "registry-port": "5000", "username": "tk"}'
+  opt_cluster_access=""
+  local output status=0
+  output="$(cmd_namespace_setup 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_contains "$output" "--cluster-access none|namespace|cluster"
+  [[ ! -e saved-settings.json ]] || fail "the setup saved the settings"
+  [[ ! -e access-calls.txt ]] || fail "the setup changed the cluster access"
+}
+
+test_namespace_setup_cluster_access_change() {
+  stub_namespace_setup '{"engine": "docker", "node": "n1", "registry-port": "5000", "username": "tk"}'
+  opt_cluster_access=cluster
+  cmd_namespace_setup 2>/dev/null
+  assert_eq cluster "$(saved_setting cluster-access)"
+  settings_json="$(cat saved-settings.json)"
+  opt_cluster_access=""
+  cmd_namespace_setup 2>/dev/null
+  assert_eq cluster "$(saved_setting cluster-access)"
+  settings_json="$(cat saved-settings.json)"
+  opt_cluster_access=namespace
+  cmd_namespace_setup 2>/dev/null
+  assert_eq namespace "$(saved_setting cluster-access)"
+  assert_eq $'apply_cluster_access cluster\napply_cluster_access cluster\napply_cluster_access namespace' \
+    "$(cat access-calls.txt)"
+}
+
+test_namespace_setup_keeps_context_name() {
+  stub_namespace_setup '{"engine": "docker", "cluster-access": "none", "context-name": "first"}'
+  cmd_namespace_setup 2>/dev/null
+  assert_eq first "$(saved_setting context-name)"
 }
 
 test_namespace_setup_requires_engine_first() {
@@ -101,6 +143,11 @@ test_namespace_setup_name_clashes() {
   assert_eq 1 "$status"
   assert_contains "$output" "deployment/registry"
   [[ ! -e saved-settings.json ]] || fail "the setup saved the settings"
+  stub_clashes="clusterrolebinding/dev-ns-project"
+  status=0
+  output="$(cmd_namespace_setup 2>&1)" || status=$?
+  assert_eq 1 "$status"
+  assert_contains "$output" "clusterrolebinding/dev-ns-project"
 }
 
 test_namespace_setup_host_requires_docker_runtime() {
@@ -148,7 +195,54 @@ test_namespace_require_setup() {
   stub_namespace_setup '{"node": "n1"}'
   assert_status 1 require_setup
   stub_namespace_setup '{"engine": "docker"}'
+  local output
+  output="$(require_setup 2>&1)" && fail "expected an error"
+  assert_contains "$output" "has no cluster access setting"
+  stub_namespace_setup '{"engine": "docker", "cluster-access": "none"}'
   assert_status 0 require_setup
+}
+
+# Replace kube with a stub that records each call, and the kind and name of each applied manifest
+# shellcheck disable=SC2329
+stub_access_kube() {
+  namespace=ns
+  kube() {
+    if [[ "$*" == "apply --filename -" ]]; then
+      local manifest
+      manifest="$(cat)"
+      jq --raw-output '"apply \(.kind)/\(.metadata.name)"' <<<"$manifest" >>kube-calls.txt
+      echo "$manifest" >"manifest-$(jq --raw-output .kind <<<"$manifest").json"
+    else
+      echo "$*" >>kube-calls.txt
+    fi
+  }
+}
+
+test_namespace_apply_cluster_access_levels() {
+  stub_access_kube
+  apply_cluster_access none
+  assert_eq $'apply ServiceAccount/dev-project\ndelete rolebinding dev-project --ignore-not-found\ndelete clusterrolebinding dev-ns-project --ignore-not-found' \
+    "$(cat kube-calls.txt)"
+  rm kube-calls.txt
+  apply_cluster_access namespace
+  assert_eq $'apply ServiceAccount/dev-project\napply RoleBinding/dev-project\ndelete clusterrolebinding dev-ns-project --ignore-not-found' \
+    "$(cat kube-calls.txt)"
+  assert_eq admin "$(jq --raw-output .roleRef.name manifest-RoleBinding.json)"
+  rm kube-calls.txt
+  apply_cluster_access cluster
+  assert_eq $'apply ServiceAccount/dev-project\ndelete rolebinding dev-project --ignore-not-found\napply ClusterRoleBinding/dev-ns-project' \
+    "$(cat kube-calls.txt)"
+  assert_eq cluster-admin "$(jq --raw-output .roleRef.name manifest-ClusterRoleBinding.json)"
+  assert_eq '[{"kind":"ServiceAccount","name":"dev-project","namespace":"ns"}]' \
+    "$(jq --compact-output .subjects manifest-ClusterRoleBinding.json)"
+  assert_eq dev "$(jq --raw-output '.metadata.labels["app.kubernetes.io/part-of"]' manifest-ClusterRoleBinding.json)"
+}
+
+test_namespace_delete_cluster_access() {
+  stub_access_kube
+  delete_cluster_access 2>/dev/null
+  assert_eq $'delete serviceaccount/dev-project --ignore-not-found\ndelete rolebinding/dev-project --ignore-not-found\ndelete clusterrolebinding/dev-ns-project --ignore-not-found' \
+    "$(cat kube-calls.txt)"
 }
 
 # Replace kubectl with a stub that prints stub_output, prints stub_error to stderr and exits with
@@ -170,7 +264,7 @@ stub_settings_read() {
 }
 
 test_namespace_load_settings() {
-  stub_settings_read '{"data": {"engine": "host"}}' "Warning: something" 0
+  stub_settings_read '{"data": {"engine": "host", "cluster-access": "none"}}' "Warning: something" 0
   load_settings
   assert_eq host "$(setting engine)"
   assert_eq "" "$settings_missing"
