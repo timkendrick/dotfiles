@@ -43,6 +43,8 @@ DOCKER_RELAY_POD="dev-docker-relay"
 DOCKER_RELAY_PORT=2375
 REGISTRY_CONFIG_PATH="/etc/distribution/config.yml"
 SSHD_PORT=2222
+# Directory of ~/.local/state in which container/entrypoint keeps the sshd host key
+SSHD_STATE_DIR_NAME="dev"
 # Written by the container entrypoint after the setup. Newer files in the home directory are lost on restart.
 SETUP_COMPLETE_MARKER="/tmp/dev-setup-complete"
 # Written by container/hook with the exit status of the startup hook of the project

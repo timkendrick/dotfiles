@@ -28,6 +28,14 @@ rule_strategy_name() {
   fi
 }
 
+# Log a warning if the state config does not persist the directory of the sshd host key
+warn_unpersisted_host_key() {
+  local dirs
+  dirs="$(persisted_state_dirs)"
+  grep -qxF "$SSHD_STATE_DIR_NAME" <<<"$dirs" && return 0
+  warn "the SSH host key is not persisted, so it changes on each restart"
+}
+
 # Write the rules of the state config to a file, as records of "<pattern> US <strategy> US <executable>"
 # Exit with an error if the state config is not valid.
 write_state_rules() {

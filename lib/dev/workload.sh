@@ -361,8 +361,7 @@ regenerate_project_deployment() {
   fi
   log "Restarting the project container of $name"
   with_shutdown_hook_output "$name" apply_project_deployment "$name" "$replicas"
-  wait_for_project_container "$name"
-  report_startup_hook "$name"
+  wait_for_project_startup "$name"
 }
 
 # Print the names of the projects that have a Deployment, one per line
@@ -446,6 +445,15 @@ stop_log_follower() {
   kill "$log_follower_pid" 2>/dev/null || true
   wait "$log_follower_pid" 2>/dev/null || true
   log_follower_pid=""
+}
+
+# Wait for a project container that starts, and log warnings about the startup hook and about the
+# state that the next restart loses
+wait_for_project_startup() {
+  local name="$1"
+  wait_for_project_container "$name"
+  report_startup_hook "$name"
+  warn_unpersisted_host_key
 }
 
 # Log a warning if the startup hook of the running project container failed

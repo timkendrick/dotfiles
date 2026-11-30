@@ -99,7 +99,7 @@ jj stores the repo and workspace config outside the repository, in directories k
 
 herdr saves the layout of its session next to its config. A project keeps the layout across restarts only with a `herdr` project state entry. A shutdown hook that stops the herdr server saves the last layout (see [Lifecycle hooks](#lifecycle-hooks)).
 
-All project containers of a namespace share one sshd host key, so the known hosts entry of one project container is valid for all of them.
+All project containers of a namespace share one sshd host key, so the known hosts entry of one project container is valid for all of them. The key survives a restart only if the state config persists `dev`, e.g. with the rule `dev/** -> exclude`. Otherwise each new container generates a new key, and SSH clients report a changed host key. The commands that start a project container print a warning in this case.
 
 The image must not ship files in a persisted subdirectory, because the mount hides them.
 

@@ -186,8 +186,7 @@ cmd_namespace_backup_restore() {
   for name in $running; do
     log "Starting the project container of $name again"
     apply_project_deployment "$name" 1
-    wait_for_project_container "$name"
-    report_startup_hook "$name"
+    wait_for_project_startup "$name"
   done
 }
 

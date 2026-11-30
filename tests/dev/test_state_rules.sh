@@ -59,6 +59,15 @@ test_state_rules_strategy_names() {
 zsh/history${US}zsh-history" "$names"
 }
 
+test_state_host_key_warning() {
+  STATE_CONFIG_PATH="$PWD/state"
+  state_rule zsh/history zsh-history
+  assert_eq "[dev] Warning: the SSH host key is not persisted, so it changes on each restart" \
+    "$(warn_unpersisted_host_key 2>&1)"
+  state_rule 'dev/**' exclude
+  assert_eq "" "$(warn_unpersisted_host_key 2>&1)"
+}
+
 test_state_config_errors() {
   STATE_CONFIG_PATH="$PWD/state"
   mkdir -p state/empty

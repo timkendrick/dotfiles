@@ -821,9 +821,8 @@ cmd_project_start() {
     apply_project_deployment "$name" 1
   fi
   apply_project_ssh_service "$name"
-  wait_for_project_container "$name"
+  wait_for_project_startup "$name"
   register_ssh_host "$name"
-  report_startup_hook "$name"
   log_project_startup "$name"
 }
 
@@ -869,8 +868,7 @@ cmd_project_restart() {
   project_running "$name" || die "the project container of $name is not running: run \"dev project start --project $name\""
   log "Restarting the project container of $name"
   with_shutdown_hook_output "$name" replace_project_container "$name"
-  wait_for_project_container "$name"
-  report_startup_hook "$name"
+  wait_for_project_startup "$name"
   log_project_startup "$name"
 }
 
