@@ -10,6 +10,9 @@ SSH_AUTHORIZED_KEYS_SOURCE="/run/secrets/dev-ssh-authorized-keys/authorized_keys
 SSH_IDENTITY_SOURCE="/run/secrets/dev-ssh-identity/id"
 SSH_IDENTITY_DIR="/tmp/dev-ssh-identity"
 SSH_IDENTITY_CONFIG="$HOME/.ssh/config.d/00-dev-ssh-identity.conf"
+SERVICE_ACCOUNT_DIR="/var/run/secrets/kubernetes.io/serviceaccount"
+KUBECONFIG_PATH="$HOME/.kube/config"
+KUBECONFIG_USER="dev-project"
 # Written after the setup. Files in the home directory that are newer than the marker are lost on restart.
 SETUP_MARKER="/tmp/dev-setup-complete"
 BUILDX_BUILDER_NAME="${BUILDX_BUILDER:-dev}"
@@ -32,6 +35,9 @@ Start the dev container:
     with the env vars of the mounted env secrets in DOTFILES_ENV_MOUNT_DIR
   - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
   - Register the SSH key in $SSH_IDENTITY_SOURCE (if present) for outbound SSH connections
+  - With DEV_KUBE_CONTEXT set, write $KUBECONFIG_PATH with a context of that name. The context
+    reaches the Kubernetes API of the cluster with the service account of the pod, and selects the
+    namespace of the pod.
   - Write the marker file $SETUP_MARKER
   - With DEV_CONTAINER_ENGINE=docker or host, wait up to $DOCKER_WAIT_SECONDS seconds for the Docker daemon
   - With DEV_CONTAINER_ENGINE=host, set DEV_PROJECT_NODE_PATH to the directory of the node that holds
@@ -144,6 +150,38 @@ register_ssh_identity() {
   chmod 600 "$SSH_IDENTITY_CONFIG"
 }
 
+# Write a kubeconfig file that reaches the Kubernetes API with the service account of the pod
+# The file names the token file instead of the token, so kubectl reads each rotated token.
+write_kubeconfig() {
+  [[ -n "${DEV_KUBE_CONTEXT:-}" ]] || return 0
+  local host="${KUBERNETES_SERVICE_HOST:-}" port="${KUBERNETES_SERVICE_PORT:-}"
+  if [[ -z "$host" || -z "$port" || ! -f "$SERVICE_ACCOUNT_DIR/token" ]]; then
+    log "Warning: the pod has no service account token or no Kubernetes API address: $KUBECONFIG_PATH not written"
+    return
+  fi
+  [[ "$host" != *:* ]] || host="[$host]"
+  log "Writing $KUBECONFIG_PATH with context $DEV_KUBE_CONTEXT"
+  mkdir -p "$(dirname "$KUBECONFIG_PATH")"
+  (
+    umask 077
+    jq --null-input \
+      --arg context "$DEV_KUBE_CONTEXT" \
+      --arg user "$KUBECONFIG_USER" \
+      --arg server "https://$host:$port" \
+      --arg ca "$SERVICE_ACCOUNT_DIR/ca.crt" \
+      --arg token "$SERVICE_ACCOUNT_DIR/token" \
+      --arg namespace "$(cat "$SERVICE_ACCOUNT_DIR/namespace")" \
+      '{
+        apiVersion: "v1",
+        kind: "Config",
+        clusters: [{name: $context, cluster: {server: $server, "certificate-authority": $ca}}],
+        users: [{name: $user, user: {tokenFile: $token}}],
+        contexts: [{name: $context, context: {cluster: $context, user: $user, namespace: $namespace}}],
+        "current-context": $context
+      }' >"$KUBECONFIG_PATH"
+  )
+}
+
 configure_sshd() {
   mkdir -p "$SSHD_STATE_DIR" "$SSHD_RUN_DIR"
   chmod 700 "$SSHD_STATE_DIR" "$SSHD_RUN_DIR"
@@ -192,6 +230,7 @@ done
 (load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"; "$DOTFILES_PATH/scripts/install" --config --force)
 register_buildx_builder
 register_ssh_identity
+write_kubeconfig
 touch "$SETUP_MARKER"
 
 if [[ "$setup_only" == true ]]; then

@@ -111,7 +111,7 @@ project_pod_spec() {
     namespace_state_dirs+=("$dir")
   done
   check_project_state_names "$project_state_names" ${namespace_state_dirs[@]+"${namespace_state_dirs[@]}"}
-  local engine=""
+  local engine="" kube_context=""
   if [[ "$variant" == workspace ]]; then
     state_dirs=(${namespace_state_dirs[@]+"${namespace_state_dirs[@]}"})
     engine="$(setting engine)"
@@ -119,10 +119,19 @@ project_pod_spec() {
       buildkit|docker|host) ;;
       *) die "namespace $namespace has an unknown engine: '$engine'" ;;
     esac
+    local access
+    access="$(setting cluster-access)"
+    case "$access" in
+      none) ;;
+      namespace|cluster) kube_context="$(setting context-name)" ;;
+      *) die "namespace $namespace has an unknown cluster access: '$access'" ;;
+    esac
   fi
   yq --output-format=json '.spec.template.spec' "$K8S_BASE_PATH/project/deployment.yaml" | jq \
     --arg variant "$variant" \
     --arg engine "$engine" \
+    --arg kube_context "$kube_context" \
+    --arg service_account "$PROJECT_SERVICE_ACCOUNT" \
     --arg buildkitd_config "$(buildkitd_config)" \
     --arg name "$name" \
     --arg home "$home" \
@@ -229,11 +238,16 @@ project_pod_spec() {
     | ($definition.hooks.startup // "") as $startup_hook
     | ($definition.hooks.shutdown // "") as $shutdown_hook
     | if $workspace then
-        .containers[0].volumeMounts += [{name: "cache", mountPath: ($home + "/.cache")}]
+        .serviceAccountName = $service_account
+        | .containers[0].volumeMounts += [{name: "cache", mountPath: ($home + "/.cache")}]
           + ($state_dirs | map({name: "state", mountPath: ($home + "/.local/state/" + .), subPath: .}))
         | .volumes += [{name: "state", persistentVolumeClaim: {claimName: $state_claim}}]
         | .containers[0].env += (
-            [{name: "DEV_HOOK_STARTUP", value: $startup_hook}, {name: "DEV_HOOK_SHUTDOWN", value: $shutdown_hook}]
+            [
+              {name: "DEV_HOOK_STARTUP", value: $startup_hook},
+              {name: "DEV_HOOK_SHUTDOWN", value: $shutdown_hook},
+              {name: "DEV_KUBE_CONTEXT", value: $kube_context}
+            ]
             | map(select(.value != ""))
           )
         | if $shutdown_hook != "" then

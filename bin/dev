@@ -57,7 +57,10 @@ Namespace commands:
                                  none: no access.
                                  namespace: the admin role in the namespace.
                                  cluster: the cluster-admin role in the whole cluster.
-                               A change applies to running project containers at once.
+                               With namespace or cluster, project containers get ~/.kube/config
+                               with a context named after the context of the first setup. A change
+                               of level applies to running project containers at once. A change to
+                               or from none adds or removes ~/.kube/config at the next restart.
       --node <name>            Node to run all pods on. Required unless the cluster has one node.
       --registry-port <port>   Node port that the registry listens on (default: $DEFAULT_REGISTRY_PORT)
   namespace status           Show the settings, the projects, the state volume and the registry tags

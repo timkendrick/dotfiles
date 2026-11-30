@@ -59,6 +59,21 @@ apply_cluster_access() {
   fi
 }
 
+# Return 0 if the Deployment of a project lacks the service account of the project containers, or
+# disagrees with a cluster access level about the kubeconfig of the container
+# Usage: project_access_outdated <name> none|namespace|cluster
+project_access_outdated() {
+  local name="$1"
+  local level="$2"
+  local spec
+  spec="$(kube get deployment "$(project_resource "$name")" --output json | jq '.spec.template.spec')"
+  [[ "$(jq --raw-output '.serviceAccountName // empty' <<<"$spec")" == "$PROJECT_SERVICE_ACCOUNT" ]] || return 0
+  local has_context wants_context=true
+  has_context="$(jq '.containers[0].env // [] | any(.name == "DEV_KUBE_CONTEXT")' <<<"$spec")"
+  [[ "$level" != none ]] || wants_context=false
+  [[ "$has_context" != "$wants_context" ]]
+}
+
 # Delete the service account of the project containers and its bindings
 delete_cluster_access() {
   local resource

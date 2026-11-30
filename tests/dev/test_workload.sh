@@ -8,11 +8,14 @@ stub_pod_spec_inputs() {
   stub_definition="$1"
   stub_engine="${2:-buildkit}"
   stub_state_names="${3:-[]}"
+  stub_access=none
   work_dir=""
   namespace=ns
   setting() {
     case "$1" in
       engine) echo "$stub_engine" ;;
+      cluster-access) echo "$stub_access" ;;
+      context-name) echo ctx ;;
       image-tag) echo t1 ;;
       username) echo tk ;;
       node) echo node-1 ;;
@@ -132,6 +135,31 @@ test_workload_engine_host() {
   assert_eq "/Users/tk/projects/grfn" "$(jq --raw-output '.env[] | select(.name == "DEV_PROJECT_ROOT") | .value' <<<"$proxy")"
   assert_eq true "$(jq --raw-output '.volumeMounts[] | select(.name == "project") | .readOnly' <<<"$proxy")"
   assert_eq /var/run/docker.sock "$(jq --raw-output '.spec.volumes[] | select(.name == "node-docker-socket") | .hostPath.path' <<<"$spec")"
+}
+
+test_workload_cluster_access() {
+  local access spec context
+  for access in none namespace cluster; do
+    stub_pod_spec_inputs '{}'
+    stub_access="$access"
+    spec="$(project_pod_spec grfn workspace)"
+    assert_eq dev-project "$(jq --raw-output '.spec.serviceAccountName' <<<"$spec")"
+    context="$(jq --raw-output '.spec.containers[0].env[] | select(.name == "DEV_KUBE_CONTEXT") | .value' <<<"$spec")"
+    if [[ "$access" == none ]]; then
+      assert_eq "" "$context"
+    else
+      assert_eq ctx "$context"
+    fi
+    spec="$(project_pod_spec grfn helper)"
+    assert_eq null "$(jq '.spec.serviceAccountName' <<<"$spec")"
+    assert_not_contains "$spec" DEV_KUBE_CONTEXT
+  done
+}
+
+test_workload_unknown_cluster_access() {
+  stub_pod_spec_inputs '{}'
+  stub_access=""
+  assert_status 1 project_pod_spec grfn workspace
 }
 
 test_workload_container_engine_env() {

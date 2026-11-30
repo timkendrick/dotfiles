@@ -86,16 +86,18 @@ cmd_namespace_setup() {
   fi
   log "Namespace $namespace runs on node $node with the $engine engine and cluster access $access"
 
-  [[ "$engine" != "$previous_engine" ]] || return 0
   if [[ "$store_changes" == true && -n "$previous_engine" ]]; then
     log "The $engine engine stores the dev image elsewhere: run \"dev image build$(global_options_hint)\""
   fi
-  local running
-  running="$(running_projects)"
-  [[ -n "$running" ]] || return 0
-  log "Restart the running project containers to apply the engine:"
-  local name
-  for name in $running; do
+  local restarts=() name
+  for name in $(running_projects); do
+    if [[ "$engine" != "$previous_engine" ]] || project_access_outdated "$name" "$access"; then
+      restarts+=("$name")
+    fi
+  done
+  [[ ${#restarts[@]} -gt 0 ]] || return 0
+  log "Restart the running project containers to apply the settings:"
+  for name in "${restarts[@]}"; do
     log "  dev project restart --project $name$(global_options_hint)"
   done
 }

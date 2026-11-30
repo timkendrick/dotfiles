@@ -9,6 +9,7 @@ stub_namespace_setup() {
   settings_json="$1"
   stub_clashes=""
   stub_running=""
+  stub_outdated=""
   stub_runtime="docker://28.3.3"
   opt_engine=""
   opt_cluster_access=none
@@ -35,6 +36,7 @@ stub_namespace_setup() {
   apply_cluster_access() { echo "apply_cluster_access $1" >>access-calls.txt; }
   save_settings() { echo "$settings_json" >saved-settings.json; }
   running_projects() { [[ -z "$stub_running" ]] || printf '%s\n' "$stub_running"; }
+  project_access_outdated() { [[ " $stub_outdated " == *" $1 "* ]]; }
   whoami() { echo Tk; }
 }
 
@@ -84,6 +86,36 @@ test_namespace_setup_cluster_access_change() {
   assert_eq namespace "$(saved_setting cluster-access)"
   assert_eq $'apply_cluster_access cluster\napply_cluster_access cluster\napply_cluster_access namespace' \
     "$(cat access-calls.txt)"
+}
+
+test_namespace_setup_access_restarts() {
+  stub_namespace_setup '{"engine": "docker", "node": "n1", "registry-port": "5000", "username": "tk"}'
+  stub_running=$'a\nb'
+  stub_outdated=b
+  opt_cluster_access=cluster
+  local output
+  output="$(cmd_namespace_setup 2>&1)"
+  assert_not_contains "$output" "dev project restart --project a"
+  assert_contains "$output" "dev project restart --project b"
+}
+
+# Replace kube with a stub that prints a Deployment whose pod spec is stub_spec
+# shellcheck disable=SC2329
+stub_deployment_spec() {
+  stub_spec="$1"
+  kube() { jq --null-input --argjson spec "$stub_spec" '{spec: {template: {spec: $spec}}}'; }
+}
+
+test_namespace_project_access_outdated() {
+  stub_deployment_spec '{"containers": [{"name": "dev"}]}'
+  assert_status 0 project_access_outdated a none
+  stub_deployment_spec '{"serviceAccountName": "dev-project", "containers": [{"name": "dev", "env": []}]}'
+  assert_status 1 project_access_outdated a none
+  assert_status 0 project_access_outdated a cluster
+  stub_deployment_spec '{"serviceAccountName": "dev-project", "containers": [{"name": "dev", "env": [{"name": "DEV_KUBE_CONTEXT", "value": "ctx"}]}]}'
+  assert_status 0 project_access_outdated a none
+  assert_status 1 project_access_outdated a namespace
+  assert_status 1 project_access_outdated a cluster
 }
 
 test_namespace_setup_keeps_context_name() {
