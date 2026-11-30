@@ -30,10 +30,7 @@ PROJECT_SERVICE_ACCOUNT="dev-project"
 NAMESPACE_ACCESS_ROLE="admin"
 CLUSTER_ACCESS_ROLE="cluster-admin"
 CONFIRMATION_TIMEOUT=10
-BACKUP_FORMAT_VERSION=5
-BACKUP_HELPER_POD="dev-backup"
-BACKUP_HELPER_IMAGE="debian:stable-slim"
-BACKUP_STATE_MOUNT="/backup/state"
+BACKUP_FORMAT_VERSION=6
 ENV_MOUNT_DIR="/run/secrets/env"
 DEFAULT_REGISTRY_PORT=5000
 # Engine "host" stores the dev image of a namespace as <prefix><namespace>:<tag> in the node's Docker daemon

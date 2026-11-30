@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Backups of the namespace (state volume and secrets) and of projects
+# Backups of the namespace (state files and secrets) and of projects
 
 default_backup_path() {
   local subject="$1"
@@ -59,32 +59,6 @@ read_backup_archive() {
 # Namespace backup
 # ---------------------------------------------------------------------------
 
-# Start a pod that mounts the state volume as root, so that tar can keep the owners of the files
-start_backup_helper() {
-  ensure_state_volume
-  local spec
-  spec="$(jq --null-input \
-    --arg image "$BACKUP_HELPER_IMAGE" \
-    --arg node "$(setting node)" \
-    --arg node_label "$NODE_HOSTNAME_LABEL" \
-    --arg claim "$STATE_PVC" \
-    --arg mount "$BACKUP_STATE_MOUNT" \
-    '{
-      nodeSelector: {($node_label): $node},
-      restartPolicy: "Never",
-      terminationGracePeriodSeconds: 0,
-      containers: [{
-        name: "backup",
-        image: $image,
-        command: ["sleep", "infinity"],
-        securityContext: {runAsUser: 0},
-        volumeMounts: [{name: "state", mountPath: $mount}]
-      }],
-      volumes: [{name: "state", persistentVolumeClaim: {claimName: $claim}}]
-    }')"
-  run_helper_pod "$BACKUP_HELPER_POD" '{"app.kubernetes.io/part-of": "dev", "app.kubernetes.io/component": "helper"}' "$spec"
-}
-
 # Print the names of the secrets that a namespace backup contains, one per line
 backup_secret_names() {
   local secret
@@ -100,7 +74,7 @@ cmd_namespace_backup_create() {
   resource_exists persistentvolumeclaim "$STATE_PVC" || die "namespace $namespace has no state volume"
   ensure_work_dir
   local archive_dir="$work_dir/archive"
-  mkdir -p "$archive_dir/secrets"
+  mkdir -p "$archive_dir/secrets" "$archive_dir/state"
 
   local secret
   while IFS= read -r secret; do
@@ -125,19 +99,15 @@ cmd_namespace_backup_create() {
       envSecrets: ($env_secrets | split(" ") | map(select(. != "")))
     }' >"$archive_dir/manifest.json"
 
-  start_backup_helper
-  log "Saving the state volume"
-  # GNU tar exits with status 1 when files change while it reads them
-  local tar_status=0
-  kube exec "$BACKUP_HELPER_POD" --container backup -- \
-    tar --create --file - --directory "$BACKUP_STATE_MOUNT" --xattrs --acls --numeric-owner . \
-    >"$archive_dir/state.tar" || tar_status=$?
-  case "$tar_status" in
-    0) ;;
-    1) warn "some files changed while tar read them" ;;
-    *) die "tar failed to read the state volume" ;;
-  esac
-  write_backup_archive "$archive_dir" "$path" manifest.json state.tar secrets
+  local source snapshot
+  open_state_endpoint source
+  snapshot="$(local_endpoint "$archive_dir/state")"
+  engine_run handoff "$source" "$snapshot" state
+  engine_print_plan
+  engine_print_total "$engine_dir"
+  [[ "$engine_refused" == false ]] || die "the namespace backup refuses"
+  engine_apply_side right "$snapshot"
+  write_backup_archive "$archive_dir" "$path" manifest.json state secrets
 }
 
 cmd_namespace_backup_restore() {
@@ -145,29 +115,28 @@ cmd_namespace_backup_restore() {
   ensure_work_dir
   local archive_dir="$work_dir/archive"
   read_backup_archive "$path" "$archive_dir" namespace
-  [[ -f "$archive_dir/state.tar" ]] || die "$path has no state volume archive"
-  tar --list --file "$archive_dir/state.tar" >/dev/null || die "$path has a damaged state volume archive"
+  [[ -d "$archive_dir/state" ]] || die "$path has no state files"
 
   local running
   running="$(running_projects | xargs)"
   if [[ -n "$running" && "$opt_force" == false ]]; then
     die "project containers run ($running): stop them, or use --force to stop them and start them again after the restore"
   fi
-  confirm_deletion "This will permanently replace the state volume and the namespace secrets of $namespace"
+
+  local target
+  open_state_endpoint target
+  engine_run handoff "$(local_endpoint "$archive_dir/state")" "$target" state
+  engine_print_plan
+  engine_print_total "$engine_dir"
+  [[ "$engine_refused" == false ]] || die "the namespace restore refuses"
+  confirm_deletion "This will replace the state files and the namespace secrets of $namespace"
 
   local name
   for name in $running; do
     stop_project_container "$name"
   done
 
-  start_backup_helper
-  log "Restoring the state volume"
-  kube exec "$BACKUP_HELPER_POD" --container backup -- \
-    find "$BACKUP_STATE_MOUNT" -mindepth 1 -delete || die "cannot clear the state volume"
-  kube exec --stdin "$BACKUP_HELPER_POD" --container backup -- \
-    tar --extract --file - --directory "$BACKUP_STATE_MOUNT" \
-    --xattrs --xattrs-include='*' --acls --numeric-owner --same-permissions \
-    <"$archive_dir/state.tar" || die "tar failed to write the state volume"
+  engine_apply_side right "$target"
 
   local secret
   while IFS= read -r secret; do

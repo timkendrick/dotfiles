@@ -922,7 +922,7 @@ Backups archive, while handoffs synchronize. There are two kinds of backup.
 
 A namespace backup holds the data that all projects share:
 
-- the state volume
+- the shared state files that the state rules match, except `exclude` rules
 - the `dev-env` and `dev-plugins` Secrets
 - the Secrets that `dev namespace env mount` added, and the list of mounted Secrets
 
@@ -931,7 +931,17 @@ dev namespace backup create                # write ./dev-backup-<namespace>-<con
 dev namespace backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.tar.gz
 ```
 
-`dev namespace backup restore` replaces the state volume and these Secrets. The target namespace must be set up. It refuses while a project container runs. `--force` stops the running project containers, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it deletes data (skip the wait with `--yes`).
+`exclude` rules mark state that belongs to one namespace, such as the sshd host key and login tokens. So a namespace backup does not copy this state to another namespace.
+
+`dev namespace backup create` and `dev namespace backup restore` run a state handoff, with the backup as one side (see [State commands](#state-commands)). They print the plan of the handoff.
+
+`dev namespace backup restore` replaces the shared state files and these Secrets:
+
+- It writes the state files of the backup.
+- It deletes the state files that a rule other than `exclude` matches, if the backup does not have them.
+- It keeps the files that `exclude` rules match, the files that match no rule, and the directories outside the state config.
+
+The target namespace must be set up, and must have a dev image (see `dev image build`). The restore refuses while a project container runs. `--force` stops the running project containers after the confirmation, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it changes data (skip the wait with `--yes`).
 
 A project backup holds a snapshot of one stopped project replica:
 
@@ -953,7 +963,7 @@ A project backup does not hold the checkouts. They must be pushed: `create` runs
 
 `create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
 
-The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has `state.tar` and `secrets/<name>.json`. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests`, a `files/` directory and a `state/` directory.
+The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has a `state/` directory and `secrets/<name>.json`. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests`, a `files/` directory and a `state/` directory.
 
 ## Namespace setup
 

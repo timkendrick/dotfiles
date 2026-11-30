@@ -93,11 +93,13 @@ Namespace commands:
       list                     List the plugin files
       reset                    Remove all plugin files
   namespace backup create [<file>]
-                             Write the state volume and the namespace secrets to <file>
-                             (default: ./dev-backup-<namespace>-<context>-<UTC time>.tar.gz)
+                             Write the state files and the namespace secrets to <file>
+                             (default: ./dev-backup-<namespace>-<context>-<UTC time>.tar.gz).
+                             The state files that "exclude" rules match are not written.
       --overwrite              Replace <file> if it exists
   namespace backup restore <file>
-                             Replace the state volume and the namespace secrets with the contents of <file>
+                             Replace the state files and the namespace secrets with the contents
+                             of <file>. The state files that "exclude" rules match stay.
       --force                  Stop the running project containers, and start them again afterwards
       --yes                    Do not wait $CONFIRMATION_TIMEOUT seconds for Ctrl+C before deleting data
   namespace state diff --left <side> --right <side>
