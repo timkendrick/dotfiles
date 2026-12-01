@@ -10,6 +10,7 @@ return {
         },
         copilot = {
           cmd_env = { GH_COPILOT_TOKEN = vim.env.GITHUB_COPILOT_OAUTH_REFRESH_TOKEN },
+          root_markers = { { ".jj", ".git" } },
         },
       },
     },
