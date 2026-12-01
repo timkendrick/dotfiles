@@ -1,0 +1,325 @@
+#!/usr/bin/env node
+// Nx self-hosted remote cache server.
+// Implements the Nx custom remote cache API: GET and PUT /v1/cache/{hash}.
+// Point Nx at it with NX_SELF_HOSTED_REMOTE_CACHE_SERVER=http://127.0.0.1:<port>.
+
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, open, readdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { dirname, join, resolve } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const USAGE = `Usage:
+  nx-cache-server serve --dir <path> --port <number> [--host <address>] [--max-age-days <number>]
+      Run the server in the foreground.
+  nx-cache-server start --dir <path> --port <number> --log <file> [--host <address>]
+                        [--max-age-days <number>] [--timeout <seconds>]
+      Run the server in the background, and append its output to <file>.
+      With --timeout, wait until the server accepts connections. Fail if the server exits first,
+      or if it does not accept connections within <seconds>.
+
+Options:
+  --dir <path>             Directory of the stored entries
+  --port <number>          Port to listen on
+  --host <address>         Address to listen on (default: 127.0.0.1)
+  --max-age-days <number>  At startup, delete the entries that no request used within <number>
+                           days (default: 30)`;
+const HASH_PATTERN = /^[A-Za-z0-9_-]+$/;
+const ROUTE_PATTERN = /^\/v1\/cache\/([^/?#]+)$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const READY_MESSAGE = 'ready';
+const LOG_TAIL_LINES = 20;
+
+await main();
+
+async function main() {
+  const command = parseCommand(process.argv.slice(2));
+  switch (command.type) {
+    case 'serve':
+      return serve(command.server);
+    case 'start':
+      return start(command.server, command.log, command.timeoutSeconds);
+  }
+}
+
+function parseCommand(args) {
+  try {
+    const [name, ...rest] = args;
+    switch (name) {
+      case 'serve':
+        return { type: 'serve', server: parseServerOptions(parseValues(rest, {})) };
+      case 'start': {
+        const values = parseValues(rest, {
+          log: { type: 'string' },
+          timeout: { type: 'string' },
+        });
+        if (values.log === undefined) {
+          throw new Error('--log is required');
+        }
+        return {
+          type: 'start',
+          server: parseServerOptions(values),
+          log: resolve(values.log),
+          timeoutSeconds: values.timeout === undefined ? null : parsePositiveInteger(values.timeout, '--timeout'),
+        };
+      }
+      case undefined:
+        throw new Error('Missing command');
+      default:
+        throw new Error(`Unknown command: ${name}`);
+    }
+  } catch (error) {
+    console.error(`${error instanceof Error ? error.message : error}\n${USAGE}`);
+    process.exit(1);
+  }
+}
+
+function parseValues(args, extraOptions) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      dir: { type: 'string' },
+      port: { type: 'string' },
+      host: { type: 'string', default: '127.0.0.1' },
+      'max-age-days': { type: 'string', default: '30' },
+      ...extraOptions,
+    },
+    strict: true,
+  });
+  return values;
+}
+
+function parseServerOptions(values) {
+  if (values.dir === undefined || values.port === undefined) {
+    throw new Error('--dir and --port are required');
+  }
+  return {
+    dir: resolve(values.dir),
+    port: parsePositiveInteger(values.port, '--port'),
+    host: values.host,
+    maxAgeDays: parsePositiveInteger(values['max-age-days'], '--max-age-days'),
+  };
+}
+
+function parsePositiveInteger(value, name) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return parsed;
+}
+
+/**
+ * Run the server in a detached process that appends its output to the log file.
+ * With a timeout, wait for the server to report that it accepts connections.
+ */
+async function start(server, logPath, timeoutSeconds) {
+  await mkdir(dirname(logPath), { recursive: true });
+  const logFile = await open(logPath, 'a');
+  const waitForReady = timeoutSeconds !== null;
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', ...formatServerArgs(server)], {
+    detached: true,
+    stdio: ['ignore', logFile.fd, logFile.fd, ...(waitForReady ? ['ipc'] : [])],
+  });
+  await logFile.close();
+  const url = `http://${server.host}:${server.port}`;
+  if (!waitForReady) {
+    child.unref();
+    console.log(`Started nx-cache-server (pid ${child.pid}) on ${url}, logging to ${logPath}`);
+    return;
+  }
+  const outcome = await waitForServer(child, timeoutSeconds * 1000);
+  switch (outcome.type) {
+    case 'ready':
+      if (child.connected) child.disconnect();
+      child.unref();
+      console.log(`nx-cache-server (pid ${child.pid}) accepts connections on ${url}, logging to ${logPath}`);
+      return;
+    case 'exited':
+      return failStart(`nx-cache-server exited with ${outcome.reason} before it accepted connections`, logPath);
+    case 'timed-out':
+      child.kill();
+      return failStart(`nx-cache-server did not accept connections within ${timeoutSeconds} second${timeoutSeconds === 1 ? '' : 's'}`, logPath);
+    case 'failed':
+      return failStart(`nx-cache-server failed to start: ${outcome.error.message}`, logPath);
+  }
+}
+
+function formatServerArgs(server) {
+  return [
+    '--dir', server.dir,
+    '--port', String(server.port),
+    '--host', server.host,
+    '--max-age-days', String(server.maxAgeDays),
+  ];
+}
+
+/**
+ * Wait for the ready message of a server process, the exit of the process, or the timeout,
+ * whichever happens first.
+ */
+function waitForServer(child, timeoutMs) {
+  return new Promise((resolveOutcome) => {
+    const timer = setTimeout(() => settle({ type: 'timed-out' }), timeoutMs);
+    child.on('message', onMessage);
+    child.on('exit', onExit);
+    child.on('error', onError);
+
+    function onMessage(message) {
+      if (message === READY_MESSAGE) settle({ type: 'ready' });
+    }
+
+    function onExit(code, signal) {
+      settle({ type: 'exited', reason: signal === null ? `exit code ${code}` : `signal ${signal}` });
+    }
+
+    function onError(error) {
+      settle({ type: 'failed', error });
+    }
+
+    function settle(outcome) {
+      clearTimeout(timer);
+      child.off('message', onMessage);
+      child.off('exit', onExit);
+      child.off('error', onError);
+      resolveOutcome(outcome);
+    }
+  });
+}
+
+async function failStart(message, logPath) {
+  const content = (await readFile(logPath, 'utf8')).trimEnd();
+  if (content === '') {
+    console.error(`${message}. ${logPath} is empty.`);
+  } else {
+    const lines = content.split('\n').slice(-LOG_TAIL_LINES);
+    console.error(`${message}. End of ${logPath}:\n${lines.join('\n')}`);
+  }
+  process.exit(1);
+}
+
+async function serve(options) {
+  const entriesDir = join(options.dir, 'entries');
+  const uploadsDir = join(options.dir, 'uploads');
+  await mkdir(entriesDir, { recursive: true });
+  await rm(uploadsDir, { recursive: true, force: true });
+  await mkdir(uploadsDir, { recursive: true });
+  const pruned = await pruneEntries(entriesDir, options.maxAgeDays * DAY_MS);
+  log(`Pruned ${pruned} entries older than ${options.maxAgeDays} days`);
+  const url = `http://${options.host}:${options.port}`;
+  const server = createServer((request, response) => {
+    handleRequest(request, response, entriesDir, uploadsDir).catch((error) => {
+      log(`${request.method} ${request.url} failed: ${error}`);
+      if (!response.headersSent) {
+        response.writeHead(500, { 'content-type': 'text/plain' }).end('Internal server error');
+      } else {
+        response.destroy();
+      }
+    });
+  });
+  server.on('error', (error) => {
+    log(`Failed to listen on ${url}: ${error.message}`);
+    process.exit(1);
+  });
+  server.listen(options.port, options.host, () => {
+    log(`Listening on ${url}, storing entries in ${entriesDir}`);
+    reportReady();
+  });
+}
+
+/**
+ * Tell the parent process that the server accepts connections, if the parent started the server
+ * with an IPC channel.
+ */
+function reportReady() {
+  if (process.send === undefined) return;
+  process.send(READY_MESSAGE, () => {
+    if (process.connected) process.disconnect();
+  });
+}
+
+/**
+ * Delete the entries that no request read or wrote within the maximum age.
+ * GET requests update the modification time of the entry that they read.
+ */
+async function pruneEntries(entriesDir, maxAgeMs) {
+  const cutoff = Date.now() - maxAgeMs;
+  const names = await readdir(entriesDir);
+  const results = await Promise.all(
+    names.map(async (name) => {
+      const path = join(entriesDir, name);
+      const stats = await stat(path);
+      if (stats.mtimeMs >= cutoff) return false;
+      await rm(path, { force: true });
+      return true;
+    }),
+  );
+  return results.filter(Boolean).length;
+}
+
+async function handleRequest(request, response, entriesDir, uploadsDir) {
+  const match = ROUTE_PATTERN.exec(request.url ?? '');
+  if (match === null || !HASH_PATTERN.test(match[1])) {
+    request.resume();
+    response.writeHead(404).end();
+    return;
+  }
+  const entryPath = join(entriesDir, match[1]);
+  switch (request.method) {
+    case 'GET':
+      return handleGet(response, entryPath);
+    case 'PUT':
+      return handlePut(request, response, entryPath, uploadsDir);
+    default:
+      request.resume();
+      response.writeHead(405, { allow: 'GET, PUT' }).end();
+  }
+}
+
+async function handleGet(response, entryPath) {
+  const stats = await statOrNull(entryPath);
+  if (stats === null) {
+    response.writeHead(404).end();
+    return;
+  }
+  const now = new Date();
+  await utimes(entryPath, now, now);
+  response.writeHead(200, {
+    'content-type': 'application/octet-stream',
+    'content-length': stats.size,
+  });
+  await pipeline(createReadStream(entryPath), response);
+}
+
+async function handlePut(request, response, entryPath, uploadsDir) {
+  if ((await statOrNull(entryPath)) !== null) {
+    request.resume();
+    response.writeHead(409).end();
+    return;
+  }
+  const uploadPath = join(uploadsDir, randomUUID());
+  try {
+    await pipeline(request, createWriteStream(uploadPath));
+    await rename(uploadPath, entryPath);
+  } finally {
+    await rm(uploadPath, { force: true });
+  }
+  response.writeHead(202).end();
+}
+
+async function statOrNull(path) {
+  try {
+    return await stat(path);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function log(message) {
+  console.log(`${new Date().toISOString()} ${message}`);
+}
