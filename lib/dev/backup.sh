@@ -102,10 +102,7 @@ cmd_namespace_backup_create() {
   local source snapshot
   open_state_endpoint source
   snapshot="$(local_endpoint "$archive_dir/state")"
-  engine_run handoff "$source" "$snapshot" state
-  engine_print_plan
-  engine_print_total "$engine_dir"
-  [[ "$engine_refused" == false ]] || die "the namespace backup refuses"
+  plan_state_sync handoff "$source" "$snapshot" "namespace backup"
   engine_apply_side right "$snapshot"
   write_backup_archive "$archive_dir" "$path" manifest.json state secrets
 }
@@ -125,10 +122,7 @@ cmd_namespace_backup_restore() {
 
   local target
   open_state_endpoint target
-  engine_run handoff "$(local_endpoint "$archive_dir/state")" "$target" state
-  engine_print_plan
-  engine_print_total "$engine_dir"
-  [[ "$engine_refused" == false ]] || die "the namespace restore refuses"
+  plan_state_sync handoff "$(local_endpoint "$archive_dir/state")" "$target" "namespace restore"
   confirm_deletion "This will replace the state files and the namespace secrets of $namespace"
 
   local name

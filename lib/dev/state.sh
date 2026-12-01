@@ -155,6 +155,20 @@ require_sides() {
   [[ "$(normalized_side "$first")" != "$(normalized_side "$second")" ]] || die "$first_option and $second_option name the same side"
 }
 
+# Plan a state sync between two endpoints, print the plan, and exit with an error if it refuses
+# Usage: plan_state_sync <mode> <left-endpoint> <right-endpoint> <operation>
+# <mode> is diff, merge or handoff. <operation> names the command in the error, e.g. "state merge".
+plan_state_sync() {
+  local mode="$1"
+  local left="$2"
+  local right="$3"
+  local operation="$4"
+  engine_run "$mode" "$left" "$right" state
+  engine_print_plan
+  engine_print_total "$engine_dir"
+  [[ "$engine_refused" == false ]] || die "the $operation refuses"
+}
+
 # Select a side and open an endpoint for its state volume
 open_side_state_endpoint() {
   select_side "$1"
@@ -168,10 +182,7 @@ cmd_namespace_state_merge() {
   local left right
   open_side_state_endpoint "$opt_left" left
   open_side_state_endpoint "$opt_right" right
-  engine_run merge "$left" "$right" state
-  engine_print_plan
-  engine_print_total "$engine_dir"
-  [[ "$engine_refused" == false ]] || die "the state merge refuses"
+  plan_state_sync merge "$left" "$right" "state merge"
   [[ "$mode" == merge ]] || return 0
   engine_apply "$left" "$right"
   log "Merged the state of $opt_left and $opt_right"
@@ -182,10 +193,7 @@ cmd_namespace_state_handoff() {
   local source target
   open_side_state_endpoint "$opt_from" source
   open_side_state_endpoint "$opt_to" target
-  engine_run handoff "$source" "$target" state
-  engine_print_plan
-  engine_print_total "$engine_dir"
-  [[ "$engine_refused" == false ]] || die "the state handoff refuses"
+  plan_state_sync handoff "$source" "$target" "state handoff"
   [[ "$opt_dry_run" == false ]] || return 0
   engine_apply "$source" "$target"
   log "Copied the state of $opt_from to $opt_to"
