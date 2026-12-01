@@ -92,6 +92,18 @@ Namespace commands:
       sync <file>...           Replace all plugin files in the $PLUGINS_SECRET secret with <file>...
       list                     List the plugin files
       reset                    Remove all plugin files
+  namespace ca-certs <subcommand>
+                             Manage the CA certificates that the project containers trust when they
+                             start. Requires openssl.
+      add --name <name> --from-secret <namespace>/<secret> [--key <key>] [--overwrite]
+                               Trust the certificates in a key of a Secret (default key: $DEFAULT_CA_CERT_KEY).
+                               dev copies only that key into the $CA_CERTS_CONFIGMAP ConfigMap, and
+                               copies it again before it starts a project container or a helper pod.
+      add --name <name> <file> [--overwrite]
+                               Trust the PEM certificates in <file>
+      list                     Print the name, the source, the subject and the expiry date of each
+                               certificate
+      remove --name <name>     Stop trusting the certificates of an entry
   namespace backup create [<file>]
                              Write the state files and the namespace secrets to <file>
                              (default: ./dev-backup-<namespace>-<context>-<UTC time>.tar.gz).
@@ -254,6 +266,8 @@ source "$LIB_PATH/namespace.sh"
 source "$LIB_PATH/env.sh"
 # shellcheck source=lib/dev/plugins.sh
 source "$LIB_PATH/plugins.sh"
+# shellcheck source=lib/dev/ca_certs.sh
+source "$LIB_PATH/ca_certs.sh"
 # shellcheck source=lib/dev/sshkey.sh
 source "$LIB_PATH/sshkey.sh"
 # shellcheck source=lib/dev/state.sh
@@ -303,6 +317,8 @@ opt_worktrees=()
 opt_fingerprint=""
 opt_keys=()
 opt_existing_secret=""
+opt_name=""
+opt_from_secret=""
 opt_from=""
 opt_to=""
 opt_left=""
@@ -334,6 +350,8 @@ command_options() {
     "namespace env get"|"namespace env set"|"namespace env unset") echo "--secret --key" ;;
     "namespace env import") echo "--secret --replace" ;;
     "namespace env mount"|"namespace env unmount") echo "--existing-secret" ;;
+    "namespace ca-certs add") echo "--name --from-secret --key --overwrite" ;;
+    "namespace ca-certs remove") echo "--name" ;;
     "project env get"|"project env set"|"project env unset") echo "--key" ;;
     "project env import") echo "--replace" ;;
     "namespace backup create") echo "--overwrite" ;;
@@ -367,7 +385,7 @@ command_word_count() {
     image|registry) echo 2 ;;
     namespace)
       case "${positionals[1]:-}" in
-        backup|env|state) echo 3 ;;
+        backup|ca-certs|env|state) echo 3 ;;
         config) echo 4 ;;
         *) echo 2 ;;
       esac
@@ -391,7 +409,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --kubeconfig|--context|--namespace|--engine|--cluster-access|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
+    --kubeconfig|--context|--namespace|--engine|--cluster-access|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--name|--from-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       case "$1" in
         --kubeconfig) kubeconfig="$2" ;;
@@ -417,6 +435,8 @@ while [[ $# -gt 0 ]]; do
         --fingerprint) opt_fingerprint="$2" ;;
         --key) opt_keys+=("$2") ;;
         --existing-secret) opt_existing_secret="$2" ;;
+        --name) opt_name="$2" ;;
+        --from-secret) opt_from_secret="$2" ;;
         --from) opt_from="$2" ;;
         --to) opt_to="$2" ;;
         --left) opt_left="$2" ;;
@@ -530,6 +550,7 @@ case "$command_key" in
   "namespace destroy") expect_args 0 0; cmd_namespace_destroy ;;
   "namespace env "*) cmd_namespace_env "${positionals[2]}" ${args[@]+"${args[@]}"} ;;
   "namespace config plugins "*) cmd_namespace_config_plugins "${positionals[3]}" ${args[@]+"${args[@]}"} ;;
+  "namespace ca-certs "*) cmd_namespace_ca_certs "${positionals[2]}" ${args[@]+"${args[@]}"} ;;
   "namespace backup create") expect_args 0 1; cmd_namespace_backup_create ${args[@]+"${args[@]}"} ;;
   "namespace backup restore") expect_args 1 1; cmd_namespace_backup_restore "${args[0]}" ;;
   "project create") expect_project_args 0 0; cmd_project_create "$opt_project" ;;

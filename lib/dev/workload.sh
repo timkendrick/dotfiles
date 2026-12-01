@@ -325,7 +325,21 @@ apply_project_deployment() {
   require_image
   require_project_ssh_identity "$name"
   ensure_state_volume
+  refresh_ca_certs
   project_deployment "$name" "$replicas" | kube apply --filename - >/dev/null
+}
+
+# Log the commands that restart running project containers
+# Usage: log_restart_commands <message> [<name>...]
+log_restart_commands() {
+  local message="$1"
+  shift
+  [[ $# -gt 0 ]] || return 0
+  log "$message"
+  local name
+  for name in "$@"; do
+    log "  dev project restart --project $name$(global_options_hint)"
+  done
 }
 
 # Return 0 if a Deployment with a project definition and project state names replaces the running
@@ -533,6 +547,7 @@ start_project_helper() {
   local name="$1"
   require_image
   require_project_ssh_identity "$name"
+  refresh_ca_certs
   local pod
   pod="$(project_helper_pod "$name")"
   run_helper_pod "$pod" "$(project_pod_labels "$name" helper)" "$(project_pod_spec "$name" helper | jq '.spec')"

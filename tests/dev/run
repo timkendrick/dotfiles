@@ -50,7 +50,7 @@ done
 
 # shellcheck source=lib/dev/constants.sh
 source "$DOTFILES_PATH/lib/dev/constants.sh"
-for library in common env_loader registry node_docker build workload endpoint project checkout access namespace env plugins sshkey state engine sync backup; do
+for library in common env_loader registry node_docker build workload endpoint project checkout access namespace env plugins ca_certs sshkey state engine sync backup; do
   # shellcheck source=/dev/null
   source "$LIB_PATH/$library.sh"
 done

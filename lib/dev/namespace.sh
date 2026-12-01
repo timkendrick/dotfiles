@@ -95,11 +95,7 @@ cmd_namespace_setup() {
       restarts+=("$name")
     fi
   done
-  [[ ${#restarts[@]} -gt 0 ]] || return 0
-  log "Restart the running project containers to apply the settings:"
-  for name in "${restarts[@]}"; do
-    log "  dev project restart --project $name$(global_options_hint)"
-  done
+  log_restart_commands "Restart the running project containers to apply the settings:" ${restarts[@]+"${restarts[@]}"}
 }
 
 cmd_namespace_status() {
@@ -120,6 +116,9 @@ cmd_namespace_status() {
   local plugins
   plugins="$(plugin_file_names | xargs)"
   echo "Plugins:        ${plugins:-(none)}"
+  local ca_certs
+  ca_certs="$(ca_cert_names | xargs)"
+  echo "CA certs:       ${ca_certs:-(none)}"
   local state_size
   state_size="$(kube get persistentvolumeclaim "$STATE_PVC" --output 'jsonpath={.spec.resources.requests.storage}' 2>/dev/null || true)"
   echo "State volume:   ${state_size:-(none)}"
