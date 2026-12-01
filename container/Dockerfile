@@ -93,7 +93,6 @@ ENV XDG_CACHE_HOME=$USER_HOME/.cache
 ENV npm_config_cache=$USER_HOME/.cache/npm
 ENV GOMODCACHE=$USER_HOME/.cache/go-mod
 ENV BUN_INSTALL_CACHE_DIR=$USER_HOME/.cache/bun
-ENV NX_CACHE_DIRECTORY=$USER_HOME/.cache/nx
 ENV MBX_CACHE_DIR=$USER_HOME/.cache/mbx
 
 LABEL devcontainer.metadata="[{\"remoteUser\":\"$USERNAME\",\"postStartCommand\":\"/opt/dotfiles/container/entrypoint --setup-only\"}]"
