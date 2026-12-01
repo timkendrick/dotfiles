@@ -90,13 +90,15 @@ cmd_namespace_backup_create() {
     --arg context "$(resolve_context)" \
     --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg env_secrets "$(mounted_env_secrets)" \
+    --argjson ca_certs "$(ca_certs_backup_entries)" \
     '{
       formatVersion: $version,
       kind: "namespace",
       namespace: $namespace,
       context: $context,
       createdAt: $created,
-      envSecrets: ($env_secrets | split(" ") | map(select(. != "")))
+      envSecrets: ($env_secrets | split(" ") | map(select(. != ""))),
+      caCerts: $ca_certs
     }' >"$archive_dir/manifest.json"
 
   local source snapshot
@@ -113,6 +115,9 @@ cmd_namespace_backup_restore() {
   local archive_dir="$work_dir/archive"
   read_backup_archive "$path" "$archive_dir" namespace
   [[ -d "$archive_dir/state" ]] || die "$path has no state files"
+  local ca_certs
+  ca_certs="$(jq --compact-output '.caCerts' "$archive_dir/manifest.json")"
+  check_backup_ca_certs "$ca_certs" "$path"
 
   local running
   running="$(running_projects | xargs)"
@@ -123,7 +128,7 @@ cmd_namespace_backup_restore() {
   local target
   open_state_endpoint target
   plan_state_sync handoff "$(local_endpoint "$archive_dir/state")" "$target" "namespace restore"
-  confirm_deletion "This will replace the state files and the namespace secrets of $namespace"
+  confirm_deletion "This will replace the state files, the namespace secrets and the CA certificates of $namespace"
 
   local name
   for name in $running; do
@@ -142,6 +147,8 @@ cmd_namespace_backup_restore() {
     fi
   done < <(jq --raw-output '.envSecrets[]' "$archive_dir/manifest.json"; printf '%s\n' "$DEFAULT_ENV_SECRET" "$PLUGINS_SECRET")
   set_setting env-secrets "$(jq --raw-output '.envSecrets | join(" ")' "$archive_dir/manifest.json")"
+  log "Restoring the CA certificates"
+  restore_ca_certs "$ca_certs"
   save_settings
   regenerate_all_project_deployments
   log "Restored $path"

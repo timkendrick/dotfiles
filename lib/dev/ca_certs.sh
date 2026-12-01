@@ -207,6 +207,54 @@ refresh_ca_certs() {
 }
 
 # ---------------------------------------------------------------------------
+# Backups
+# ---------------------------------------------------------------------------
+
+# Print the CA certificate entries for a namespace backup, as a JSON array
+# File entries hold their PEM text in a "pem" field. Secret entries hold only their source.
+ca_certs_backup_entries() {
+  jq --compact-output --argjson data "$(ca_certs_data)" \
+    'map(if .source.kind == "file" then . + {pem: ($data[.name + ".crt"] // "")} else . end)' \
+    <<<"$(ca_cert_entries)"
+}
+
+# Exit with an error unless the CA certificate entries of a namespace backup are valid
+# Usage: check_backup_ca_certs <entries-json> <backup-path>
+check_backup_ca_certs() {
+  local entries="$1"
+  local path="$2"
+  jq --exit-status '
+    type == "array"
+    and (map(.name) | unique | length) == length
+    and all(.[];
+      (.name | type) == "string"
+      and (
+        (.source.kind == "secret" and .pem == null
+          and ([.source.namespace, .source.name, .source.key] | all(type == "string")))
+        or (.source.kind == "file" and (.pem | type) == "string")
+      ))
+  ' <<<"$entries" >/dev/null 2>&1 || die "$path has invalid CA certificate entries"
+  local entry name reason
+  while IFS= read -r entry; do
+    name="$(jq --raw-output '.name' <<<"$entry")"
+    validate_ca_cert_name "$name"
+    [[ "$(jq --raw-output '.source.kind' <<<"$entry")" == file ]] || continue
+    reason="$(check_ca_cert_pem "CA certificate $name of $path" "$(jq --raw-output '.pem' <<<"$entry")")" \
+      || die "$reason"
+  done < <(jq --compact-output '.[]' <<<"$entries")
+}
+
+# Replace the CA certificate entries with those of a namespace backup, and copy the certificates
+# The caller saves the settings.
+# Usage: restore_ca_certs <entries-json>
+restore_ca_certs() {
+  local entries="$1"
+  write_ca_certs_data "$(jq '[.[] | select(.source.kind == "file") | {key: (.name + ".crt"), value: .pem}] | from_entries' <<<"$entries")"
+  store_ca_cert_entries "$(jq 'map(del(.pem))' <<<"$entries")"
+  copy_secret_ca_certs
+}
+
+# ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 

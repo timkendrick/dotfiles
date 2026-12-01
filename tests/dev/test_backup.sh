@@ -36,7 +36,7 @@ test_backup_project_state_round_trip() {
   cmd_project_backup_create demo backup.tar.gz >/dev/null 2>&1
   mkdir extracted
   tar --extract --gzip --file backup.tar.gz --directory extracted
-  assert_eq 6 "$(jq --raw-output '.formatVersion' extracted/manifest.json)"
+  assert_eq 7 "$(jq --raw-output '.formatVersion' extracted/manifest.json)"
   assert_eq a "$(cat extracted/files/notes/a.md)"
   assert_eq shada "$(cat extracted/state/nvim/shada/main.shada)"
   assert_eq false "$([[ -e extracted/state/nvim/log ]] && echo true || echo false)"
