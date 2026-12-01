@@ -137,6 +137,20 @@ test_workload_engine_host() {
   assert_eq /var/run/docker.sock "$(jq --raw-output '.spec.volumes[] | select(.name == "node-docker-socket") | .hostPath.path' <<<"$spec")"
 }
 
+test_workload_ca_certificates() {
+  stub_pod_spec_inputs '{}'
+  local variant spec
+  for variant in workspace helper; do
+    spec="$(project_pod_spec grfn "$variant")"
+    assert_eq '{"name":"dev-ca-certificates","optional":true}' \
+      "$(jq --compact-output '.spec.volumes[] | select(.name == "ca-certificates") | .configMap' <<<"$spec")"
+    assert_eq '{"name":"ca-certificates","mountPath":"/run/dev-ca-certificates","readOnly":true}' \
+      "$(jq --compact-output '.spec.containers[0].volumeMounts[] | select(.name == "ca-certificates")' <<<"$spec")"
+    assert_eq /run/dev-ca-certificates \
+      "$(jq --raw-output '.spec.containers[0].env[] | select(.name == "DEV_CA_CERTS_DIR") | .value' <<<"$spec")"
+  done
+}
+
 test_workload_cluster_access() {
   local access spec context
   for access in none namespace cluster; do
