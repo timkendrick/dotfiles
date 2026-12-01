@@ -16,6 +16,7 @@ KUBECONFIG_USER="dev-project"
 # Written after the setup. Files in the home directory that are newer than the marker are lost on restart.
 SETUP_MARKER="/tmp/dev-setup-complete"
 BUILDX_BUILDER_NAME="${BUILDX_BUILDER:-dev}"
+CA_CERTS_TARGET_DIR="/usr/local/share/ca-certificates/dev"
 DOCKER_WAIT_SECONDS=60
 
 # shellcheck source=lib/dev/env_loader.sh
@@ -31,6 +32,9 @@ usage() {
 Usage: $command_name [--setup-only]
 
 Start the dev container:
+  - Trust the CA certificates in the *.crt files of DEV_CA_CERTS_DIR (if set): copy each certificate
+    to its own file in $CA_CERTS_TARGET_DIR, and run update-ca-certificates with sudo.
+    A failure logs a warning and does not stop the container.
   - Register the dotfiles configuration in the home directory (scripts/install --config --force),
     with the env vars of the mounted env secrets in DOTFILES_ENV_MOUNT_DIR
   - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
@@ -60,6 +64,31 @@ EOF
 
 log() {
   echo "[$(basename "$0")] $*" >&2
+}
+
+# Install each certificate of the *.crt files in DEV_CA_CERTS_DIR as its own file, and update the
+# system trust store
+# update-ca-certificates expects one certificate per file.
+install_ca_certificates() {
+  [[ -n "${DEV_CA_CERTS_DIR:-}" ]] || return 0
+  local files=("$DEV_CA_CERTS_DIR"/*.crt)
+  [[ -e "${files[0]}" ]] || return 0
+  local split_dir file name
+  split_dir="$(mktemp -d)" || return 1
+  for file in "${files[@]}"; do
+    name="$(basename "$file" .crt)"
+    awk -v prefix="$split_dir/$name-" '
+      /^-----BEGIN CERTIFICATE-----/ { count++; out = prefix count ".crt"; inside = 1 }
+      inside { print > out }
+      inside && /^-----END CERTIFICATE-----/ { inside = 0; close(out) }
+    ' "$file" || return 1
+  done
+  log "Trusting the CA certificates in $DEV_CA_CERTS_DIR"
+  sudo rm -rf "$CA_CERTS_TARGET_DIR" || return 1
+  sudo install -d -m 755 "$CA_CERTS_TARGET_DIR" || return 1
+  sudo install -m 644 "$split_dir"/*.crt "$CA_CERTS_TARGET_DIR/" || return 1
+  rm -rf "$split_dir"
+  sudo update-ca-certificates >&2 || return 1
 }
 
 register_buildx_builder() {
@@ -226,6 +255,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+install_ca_certificates || log "Warning: the CA certificates in ${DEV_CA_CERTS_DIR:-} are not trusted"
 # Load the env secrets in a subshell, so that the SSH server config does not contain their values
 (load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"; "$DOTFILES_PATH/scripts/install" --config --force)
 register_buildx_builder
