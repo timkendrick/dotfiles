@@ -452,10 +452,11 @@ Both hooks run once, in the project root, with bash. They get the env vars of th
 
 The project container starts in these steps:
 
-1. Register the dotfiles configuration, the builder and the SSH identity.
-2. With the `docker` and `host` engines, wait up to 60 seconds for the Docker daemon.
-3. Run the startup hook, and wait until it exits.
-4. Start the SSH server. The container is then ready, and `dev project start` returns.
+1. Trust the CA certificates of the namespace (see [CA certificates](#ca-certificates)).
+2. Register the dotfiles configuration, the builder and the SSH identity.
+3. With the `docker` and `host` engines, wait up to 60 seconds for the Docker daemon.
+4. Run the startup hook, and wait until it exits.
+5. Start the SSH server. The container is then ready, and `dev project start` returns.
 
 So the startup hook must exit. Start long-running services in the background, e.g. with `docker compose up -d` or `nohup`. A hook that does not exit blocks the SSH server, and `dev project start` stops waiting after 10 minutes.
 
@@ -597,6 +598,46 @@ dev namespace config plugins reset                          # remove all files
 `dev namespace config plugins sync` removes the files that are not in its arguments.
 
 The project containers run the plugins when they start. Run `dev project restart --project <name>` to apply changes now. The containers run only `config` files and `env` files. They do not run `packages` files.
+
+## CA certificates
+
+The project containers can trust extra certificate authorities (CAs), for example the CA of a local cluster that signs the certificates of its services. Each namespace has a list of named CA certificate entries. Each project container and helper pod trusts the certificates of all entries when it starts.
+
+An entry gets its certificates from one of these sources:
+
+- a key of a Secret, which can be in another namespace, e.g. the CA of a cert-manager issuer
+- a local file with one or more PEM certificates
+
+```bash
+dev namespace ca-certs add --name local-ca --from-secret cert-manager/cert-manager-root-secret
+dev namespace ca-certs add --name corp corp-root.pem
+dev namespace ca-certs list
+dev namespace ca-certs remove --name corp
+```
+
+- `--name` names the entry. It has at most 63 lowercase letters, digits and `-`, and starts and ends with a letter or digit.
+- `--from-secret` takes `<namespace>/<name>`. `--key` selects the key of the Secret, and defaults to `ca.crt`.
+- `add` refuses a name that exists. Use `--overwrite` to replace the entry.
+- `add` refuses text that is not one or more PEM certificates. It warns about certificates that are not CA certificates, or that expired, and adds them anyway.
+- `add` and `remove` print the `dev project restart` commands of the running project containers. The containers trust the change after a restart.
+- These commands need `openssl` on the local machine.
+
+Example output of `list`, with one line for each certificate. The columns are separated by tabs:
+
+```
+local-ca  cert-manager/cert-manager-root-secret:ca.crt  CN=local-root-ca  2026-09-01
+corp      file                                          CN=Corp Root CA  2031-01-15
+```
+
+### How the containers trust the certificates
+
+`dev` stores the entries in the `dev-settings` ConfigMap, and the certificates in the `dev-ca-certificates` ConfigMap, as `<name>.crt`. Kubernetes lets a pod mount only the Secrets of its own namespace. So `dev` reads a Secret source with your kubeconfig, and copies only the selected key. A CA Secret often also holds the private key of the CA. That key stays in its namespace.
+
+The CA of a Secret can change, e.g. when cert-manager renews it. So `dev` copies the certificates of each Secret entry again before it starts a project container or a helper pod. If the Secret or the key is missing, or does not hold a valid certificate, `dev` prints a warning and keeps the last copy. The project containers that run already get the new certificate at their next restart.
+
+When a project container or a helper pod starts, it copies each certificate to its own file in `/usr/local/share/ca-certificates/dev/`, and runs `update-ca-certificates`. If this fails, the container logs a warning and starts anyway.
+
+`update-ca-certificates` updates the trust store of the system, which `curl`, `git`, Go and OpenSSL use. Some tools use their own list of CAs instead, e.g. Node.js and the Python `certifi` package. Point them at the system list, e.g. with `NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt` in the `env` of the project config. The engine sidecars do not trust the certificates.
 
 ## Merge strategies
 
@@ -925,6 +966,7 @@ A namespace backup holds the data that all projects share:
 - the shared state files that the state rules match, except `exclude` rules
 - the `dev-env` and `dev-plugins` Secrets
 - the Secrets that `dev namespace env mount` added, and the list of mounted Secrets
+- the CA certificate entries. A Secret entry holds only the namespace, the name and the key of its Secret. A file entry holds its certificates.
 
 ```bash
 dev namespace backup create                # write ./dev-backup-<namespace>-<context>-<time>.tar.gz
@@ -940,6 +982,7 @@ dev namespace backup restore dev-backup-tkendrick-colima-k8s-20250101T120000Z.ta
 - It writes the state files of the backup.
 - It deletes the state files that a rule other than `exclude` matches, if the backup does not have them.
 - It keeps the files that `exclude` rules match, the files that match no rule, and the directories outside the state config.
+- It replaces the CA certificate entries. It copies the certificates of each Secret entry from its Secret on the target cluster. If the Secret does not exist there, it prints a warning, and the containers do not trust that entry.
 
 The target namespace must be set up, and must have a dev image (see `dev image build`). The restore refuses while a project container runs. `--force` stops the running project containers after the confirmation, and starts them again after the restore. It waits 10 seconds for Ctrl+C before it changes data (skip the wait with `--yes`).
 
@@ -963,7 +1006,7 @@ A project backup does not hold the checkouts. They must be pushed: `create` runs
 
 `create` does not replace an existing file. Use `--overwrite` to replace it. The backup file contains secret values in plain text. `dev` writes it with mode 600.
 
-The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has a `state/` directory and `secrets/<name>.json`. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests`, a `files/` directory and a `state/` directory.
+The backup file is a gzip tarball with a `manifest.json` that names the format version and the kind of backup. A namespace backup has a `state/` directory and `secrets/<name>.json`, and its manifest holds the CA certificate entries. A project backup has `project.yaml` (the project config), `secret.json`, `ssh-identity.json`, `ssh-authorized-keys.json`, `manifests`, a `files/` directory and a `state/` directory.
 
 ## Namespace setup
 
@@ -1107,7 +1150,7 @@ dev namespace destroy   # also delete the registry, the cluster access and the s
 
 With the `host` engine, the namespace has no registry. `dev namespace status` lists the dev image tags on the node, and `dev namespace destroy` removes the dev images of the namespace from the node.
 
-Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry, the cluster access and the settings. `dev namespace destroy` deletes only the registry that `dev` created. It also deletes the service account of the project containers and its bindings, including the ClusterRoleBinding outside the namespace. Both commands delete the SSH keys of the projects together with the projects.
+Both commands remove the SSH host entries of the projects. `dev namespace reset` keeps mounted Secrets that `dev` did not create, for example a Secret that another tool manages. It also keeps the registry, the cluster access, the CA certificates and the settings. `dev namespace destroy` deletes only the registry that `dev` created. It also deletes the service account of the project containers and its bindings, including the ClusterRoleBinding outside the namespace, and the CA certificates. Both commands delete the SSH keys of the projects together with the projects.
 
 `dev namespace reset` and `dev namespace destroy` wait 10 seconds before they delete data. Press Ctrl+C to abort. Use `--yes` to skip the wait.
 

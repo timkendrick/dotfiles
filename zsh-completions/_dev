@@ -49,6 +49,8 @@ _dev_command_options() {
     "namespace env get"|"namespace env set"|"namespace env unset") print -- --secret --key ;;
     "namespace env import") print -- --secret --replace ;;
     "namespace env mount"|"namespace env unmount") print -- --existing-secret ;;
+    "namespace ca-certs add") print -- --name --from-secret --key --overwrite ;;
+    "namespace ca-certs remove") print -- --name ;;
     "project env get"|"project env set"|"project env unset") print -- --key ;;
     "project env import") print -- --replace ;;
     "namespace backup create") print -- --overwrite ;;
@@ -80,7 +82,7 @@ _dev() {
   local index
   for (( index = 2; index < CURRENT; index++ )); do
     case "$words[index]" in
-      --kubeconfig|--context|--namespace|--engine|--cluster-access|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
+      --kubeconfig|--context|--namespace|--engine|--cluster-access|--node|--registry-port|--ssh-authorized-key|--ssh-port|--container|--secret|--project|--address|--storage|--template|--vcs|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--name|--from-secret|--from|--to|--left|--right|--side|--allow|--config-strategy|--files-strategy|--state-strategy)
         (( index++ ))
         ;;
       -*) ;;
@@ -98,7 +100,7 @@ _dev() {
     --engine) _values engine buildkit docker host; return ;;
     --cluster-access) _values 'cluster access' none namespace cluster; return ;;
     --allow) _values -s , kind unpushed dirty conflicts external-worktree target-loss checkout-removal rename; return ;;
-    --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret) return ;;
+    --namespace|--node|--registry-port|--ssh-port|--secret|--address|--storage|--url|--options|--path|--worktree|--fingerprint|--key|--existing-secret|--name|--from-secret) return ;;
   esac
 
   local -a commands
@@ -107,7 +109,7 @@ _dev() {
       commands=(
         'image:build and prune the image'
         'registry:show the registry logs'
-        'namespace:manage the namespace, its env var secrets, install plugins, shared state and backups'
+        'namespace:manage the namespace, its env var secrets, install plugins, CA certificates, shared state and backups'
         'project:manage projects'
       )
       _describe 'command' commands
@@ -116,7 +118,7 @@ _dev() {
     1)
       case "$positionals[1]" in
         image) commands=(build prune) ;;
-        namespace) commands=(setup status reset destroy env config state backup) ;;
+        namespace) commands=(setup status reset destroy env config ca-certs state backup) ;;
         registry) commands=(logs) ;;
         project) commands=(create list show edit delete start stop restart shell port-forward logs proxy env hook ssh-identity ssh-authorized-key checkout status diff merge handoff backup) ;;
       esac
@@ -130,6 +132,7 @@ _dev() {
         "project checkout") _values subcommand add adopt remove list; return ;;
         "project backup"|"namespace backup") _values subcommand create restore; return ;;
         "namespace config") _values subcommand plugins; return ;;
+        "namespace ca-certs") _values subcommand add list remove; return ;;
         "namespace state") _values subcommand diff merge handoff; return ;;
         "namespace env") _values subcommand list get set unset import edit mount unmount; return ;;
         "project env") _values subcommand list get set unset import edit; return ;;
@@ -150,7 +153,7 @@ _dev() {
     project) [[ "$positionals[2]" == (checkout|backup|env|ssh-identity|ssh-authorized-key) ]] || key="${(j: :)positionals[1,2]}" ;;
     namespace)
       case "$positionals[2]" in
-        backup|env|state) ;;
+        backup|ca-certs|env|state) ;;
         config) key="${(j: :)positionals[1,4]}" ;;
         *) key="${(j: :)positionals[1,2]}" ;;
       esac
@@ -161,7 +164,7 @@ _dev() {
   options=(${=$(_dev_command_options "$key")} --kubeconfig --context --namespace --help)
   if [[ "$PREFIX" == -* ]]; then
     _describe 'option' options
-  elif [[ "$key" == (project|namespace)" backup "(create|restore) || "$key" == (project|namespace)" env import" || "$key" == "namespace config plugins sync" || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
+  elif [[ "$key" == (project|namespace)" backup "(create|restore) || "$key" == (project|namespace)" env import" || "$key" == "namespace config plugins sync" || "$key" == "namespace ca-certs add" || "$key" == "project ssh-identity set" || "$key" == "project ssh-authorized-key add" ]]; then
     _files
   fi
 }
