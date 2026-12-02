@@ -1,5 +1,5 @@
-# Install the nvim plugins at the lazy-lock.json versions, the Mason tools and LSP servers, and the
-# tree-sitter parsers
+# Install the nvim plugins at the lazy-lock.json versions, the codediff.nvim binaries, the Mason tools and
+# LSP servers, and the tree-sitter parsers
 # nvim reads the config from the dotfiles, so this works before the nvim config files run.
 
 nvim_tmp_dir="$(mktemp -d)"
@@ -59,6 +59,17 @@ local function install()
   if next(failures) ~= nil then
     return
   end
+
+  log("Installing the codediff.nvim diff library and watcher")
+  local diff_library = require("codediff.core.installer.libvscode_diff")
+  if not diff_library.install({ silent = true }) or diff_library.needs_update() then
+    fail("codediff.nvim diff library")
+  end
+  require("codediff.core.installer.watcher").ensure(function(path, err)
+    if path == nil then
+      fail("codediff.nvim watcher: " .. tostring(err))
+    end
+  end)
 
   log("Installing the Mason packages, the tree-sitter parsers and the blink.cmp fuzzy matching library")
   require("lazy").load({ plugins = { "mason.nvim", "nvim-lspconfig", "nvim-treesitter", "blink.cmp" } })
