@@ -1,102 +1,84 @@
-# Load the environment variables of the dotfiles in every zsh, including non-interactive shells
-# (e.g. the commands that ssh runs). See README.md for the format of the .env files.
+# Load the environment of the dotfiles in every zsh, including non-interactive shells (e.g. the commands
+# that ssh runs). See README.md for the format of the .env files.
 # Sources, in order (a later source overrides an earlier one):
-#   - zsh-env/*.env, including the hidden secret files
-#   - the mounted env secrets in DOTFILES_ENV_MOUNT_DIR (dev containers)
-#   - the files in DEV_STARTUP_ENV_DIR (dev containers)
-# Files that cannot be read (e.g. the secret files in the sandbox) are skipped. Interactive shells
-# print a warning for each invalid line. Other shells stay silent, because their output can belong
-# to another program.
+#   - zsh-env/*.env, including the hidden secret files. Expansions read HOME and DOTFILES_PATH.
+#   - the directories in DOTFILES_ENV_DIRS: one file per variable, with the file content as the value
+#   - zsh-path/*.env, which can assign only PATH. Expansions read all shell parameters.
+# No source can assign a zsh special variable (e.g. HOME or IFS), except PATH in zsh-path.
+# Files that cannot be read (e.g. the secret files in the sandbox) are skipped. Interactive shells print
+# a warning for each skipped line. Other shells stay silent, because their output can belong to another
+# program.
 
-# Set REPLY to the contents of a file without trailing newlines, or return 1 if it cannot be read
-_dotfiles_env_read_file() {
-    local file="$1" fd
-    { exec {fd}<"$file" } 2>/dev/null || return 1
-    REPLY=""
-    IFS= read -r -d '' -u "$fd" REPLY
-    exec {fd}<&-
-    while [[ "$REPLY" == *$'\n' ]]; do
-        REPLY="${REPLY%$'\n'}"
+typeset -U path PATH
+
+_dotfiles_debug_files() {
+    [[ -n "${DOTFILES_DEBUG:-}" ]] || return 0
+    local file
+    for file in "$@"; do
+        print -u2 -r -- "[dotfiles] loading ${file:t}…"
     done
 }
 
-# Set REPLY to a value with $HOME and ${HOME} replaced by the home directory
-# $HOME expands only if the next character cannot continue a variable name, so $HOMEDIR stays.
-_dotfiles_env_expand() {
-    local rest="$1" result=""
-    while [[ "$rest" == *'$'* ]]; do
-        result+="${rest%%\$*}"
-        rest="${rest#*\$}"
-        if [[ "$rest" == '{HOME}'* ]]; then
-            result+="$HOME"
-            rest="${rest:6}"
-        elif [[ "$rest" == HOME* && "${rest:4:1}" != [A-Za-z0-9_] ]]; then
-            result+="$HOME"
-            rest="${rest:4}"
-        else
-            result+='$'
-        fi
-    done
-    REPLY="$result$rest"
+_dotfiles_warn() {
+    [[ ! -o interactive ]] || print -u2 -r -- "[dotfiles] $1"
 }
 
-# Export the variables of a .env file
-_dotfiles_env_load_file() {
-    local file="$1"
-    [[ -n "$DOTFILES_DEBUG" ]] && print -u2 "[dotfiles] loading ${file:t}…"
-    _dotfiles_env_read_file "$file" || return 0
-    local line name value number=0
-    for line in "${(@f)REPLY}"; do
-        number=$((number + 1))
-        [[ -n "${line//[[:space:]]/}" && "$line" != \#* ]] || continue
-        name="${line%%=*}"
-        value="${line#*=}"
-        if [[ "$line" != *=* || ! "$name" =~ '^[A-Za-z_][A-Za-z0-9_]*$' ]]; then
-            [[ -o interactive ]] && print -u2 "[dotfiles] $file:$number: skipped invalid line"
-            continue
-        fi
-        if [[ ${#value} -ge 2 && ("$value" == \"*\" || "$value" == \'*\') ]]; then
-            value="${value:1:-1}"
-        fi
-        _dotfiles_env_expand "$value"
-        export "$name=$REPLY"
-    done
+_dotfiles_env_lookup() {
+    (( ${+_dotfiles_env_readable[$1]} )) || return 1
+    REPLY="${_dotfiles_env_readable[$1]}"
 }
 
-# Export one variable per file of a directory, named after the file
-_dotfiles_env_load_dir() {
-    local dir="$1" file name
-    [[ -n "$dir" && -d "$dir" ]] || return 0
-    [[ -n "$DOTFILES_DEBUG" ]] && print -u2 "[dotfiles] loading environment directory ${dir}…"
-    for file in "$dir"/*(N-.); do
-        name="${file:t}"
-        [[ "$name" =~ '^[A-Za-z_][A-Za-z0-9_]*$' ]] || continue
-        _dotfiles_env_read_file "$file" || continue
-        _dotfiles_env_expand "$REPLY"
-        export "$name=$REPLY"
-    done
+_dotfiles_path_lookup() {
+    (( ${+parameters[$1]} )) || return 1
+    REPLY="${(P)1}"
+}
+
+# Usage: _dotfiles_export <name> <value> <location>
+_dotfiles_export() {
+    if [[ "${parameters[$1]-}" == *special* ]]; then
+        _dotfiles_warn "$3: skipped $1: the dotfiles cannot assign zsh special variables"
+        return
+    fi
+    export "$1=$2"
+}
+
+# Usage: _dotfiles_export_path <name> <value> <location>
+_dotfiles_export_path() {
+    if [[ "$1" != PATH ]]; then
+        _dotfiles_warn "$3: skipped $1: zsh-path files can assign only PATH"
+        return
+    fi
+    export PATH="$2"
 }
 
 () {
     emulate -L zsh
-    local env_path="${${(%):-%x}:a:h}/zsh-env"
-    local os="${OSTYPE%%[0-9-]*}"
-    local file stem file_os dir
-    for file in "$env_path"/*.env(ND); do
-        # A file named <name>.<os>.env only applies to the named operating system
-        stem="${${file:t}%.env}"
-        if [[ "$stem" == *.* ]]; then
-            file_os="${stem##*.}"
-            [[ "$file_os" != (darwin|linux) || "$file_os" == "$os" ]] || continue
-        fi
-        _dotfiles_env_load_file "$file"
-    done
-    if [[ -n "${DOTFILES_ENV_MOUNT_DIR:-}" ]]; then
-        for dir in "$DOTFILES_ENV_MOUNT_DIR"/*(N-/); do
-            _dotfiles_env_load_dir "$dir"
+    zmodload zsh/parameter
+    local _dotfiles_root="${${(%):-%x}:a:h}"
+    export DOTFILES_PATH="$_dotfiles_root"
+    source "$_dotfiles_root/lib/files.zsh"
+    source "$_dotfiles_root/lib/envfile.zsh"
+
+    local -A _dotfiles_env_readable=(HOME "$HOME" DOTFILES_PATH "$DOTFILES_PATH")
+    local _dotfiles_dir _dotfiles_file
+
+    dotfiles_os_files "$_dotfiles_root/zsh-env" env
+    _dotfiles_debug_files "${reply[@]}"
+    envfile_parse -s -l _dotfiles_env_lookup -e _dotfiles_warn -a _dotfiles_export -- "${reply[@]}"
+
+    for _dotfiles_dir in ${(s.:.)DOTFILES_ENV_DIRS-}; do
+        [[ -d "$_dotfiles_dir" ]] || continue
+        _dotfiles_debug_files "$_dotfiles_dir"
+        for _dotfiles_file in "$_dotfiles_dir"/*(N-.); do
+            [[ "${_dotfiles_file:t}" =~ '^[A-Za-z_][A-Za-z0-9_]*$' ]] || continue
+            envfile_read_file "$_dotfiles_file" || continue
+            _dotfiles_export "${_dotfiles_file:t}" "$REPLY" "$_dotfiles_file"
         done
-    fi
-    _dotfiles_env_load_dir "${DEV_STARTUP_ENV_DIR:-}"
+    done
+
+    dotfiles_os_files "$_dotfiles_root/zsh-path" env
+    _dotfiles_debug_files "${reply[@]}"
+    envfile_parse -l _dotfiles_path_lookup -e _dotfiles_warn -a _dotfiles_export_path -- "${reply[@]}"
 }
 
-unfunction _dotfiles_env_read_file _dotfiles_env_expand _dotfiles_env_load_file _dotfiles_env_load_dir
+unfunction -m 'envfile_*' '_envfile_*' 'dotfiles_*' '_dotfiles_*'
