@@ -3,7 +3,7 @@ _prompt_sandbox() {
   local prompt="$1"
   local suffix=""
   if [[ -n "$SANDBOX" ]]; then
-    suffix="%{🔒%2G%}"
+    suffix="$(_fixed_width_emoji 🔒)"
   fi
   print -n "${prompt}${suffix}"
 }
