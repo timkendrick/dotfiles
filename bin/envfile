@@ -1,0 +1,88 @@
+#!/usr/bin/env zsh
+emulate -R zsh
+setopt err_exit no_unset pipe_fail
+
+source "${0:A:h}/../lib/envfile.zsh"
+
+usage() {
+    cat <<'EOF'
+Usage: envfile [options] [--] <file>...
+
+Print the variables that .env files assign, in the order of the assignments.
+A variable that the files assign more than once appears once for each assignment: the last one wins.
+See README.md for the format of the .env files.
+
+Expansions in the files read the --env variables and the variables that earlier lines assign. All other
+variables are unset. envfile reports each skipped line on stderr as <file>:<line>: <message>, and exits
+with status 1 after it prints the other assignments.
+
+Options:
+  --env <name>=<value>  Set a variable that the expansions can read (repeatable)
+  --no-expand           Skip each line that contains an expansion
+  --format <format>     Output format (default: export):
+                          export   export NAME='value' lines that a POSIX shell can source
+                          nul      NAME=value entries, each followed by a NUL character
+                          envfile  NAME="value" lines in the .env format
+  -h, --help            Show this help message and exit
+EOF
+}
+
+log() {
+    print -u2 -r -- "$*"
+}
+
+usage_error() {
+    log "$1"
+    usage >&2
+    exit 1
+}
+
+typeset -A env_values
+format=export
+no_expand=()
+files=()
+while (( $# > 0 )); do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --env)
+            (( $# >= 2 )) || usage_error "Missing value for --env"
+            [[ "$2" == *=* && "${2%%=*}" =~ '^[A-Za-z_][A-Za-z0-9_]*$' ]] || usage_error "Invalid --env value: $2"
+            env_values[${2%%=*}]="${2#*=}"
+            shift 2
+            ;;
+        --no-expand) no_expand=(-n); shift ;;
+        --format)
+            (( $# >= 2 )) || usage_error "Missing value for --format"
+            [[ "$2" == (export|nul|envfile) ]] || usage_error "Unknown format: $2"
+            format="$2"
+            shift 2
+            ;;
+        --) shift; files+=("$@"); break ;;
+        -*) usage_error "Unknown option: $1" ;;
+        *) files+=("$1"); shift ;;
+    esac
+done
+(( ${#files} > 0 )) || usage_error "Missing <file> argument"
+
+lookup() {
+    (( ${+env_values[$1]} )) || return 1
+    REPLY="${env_values[$1]}"
+}
+
+print_assignment() {
+    local name="$1" value="$2" quote="'" escaped_quote="'\\''"
+    case "$format" in
+        export) print -r -- "export $name='${value//$quote/$escaped_quote}'" ;;
+        nul) print -rn -- "$name=$value"$'\0' ;;
+        envfile)
+            value="${value//\\/\\\\}"
+            value="${value//\"/\\\"}"
+            value="${value//\$/\\\$}"
+            value="${value//\`/\\\`}"
+            value="${value//$'\n'/\\n}"
+            print -r -- "$name=\"$value\""
+            ;;
+    esac
+}
+
+envfile_parse "${no_expand[@]}" -l lookup -e log -a print_assignment -- "${files[@]}"
