@@ -5,7 +5,7 @@ MISE_SKILL_AGENTS = "claude-code,codex"
 duckdb = "https://github.com/timkendrick/mise-duckdb#v0.1.0"
 herdr = "https://github.com/timkendrick/mise-herdr#v0.1.0"
 pi = "https://github.com/timkendrick/mise-pi#v0.1.1"
-skill = "https://github.com/timkendrick/mise-skill#v0.1.0"
+skill = "https://github.com/kukv/mise-skill#v0.1.2"
 
 [tools]
 argo = "latest"
