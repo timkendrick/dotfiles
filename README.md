@@ -26,37 +26,29 @@ See [./docs/install.md](./docs/install.md) for more details.
 
 ## Environment files
 
-Every zsh loads the environment variables in `zsh-env/*.env`, also non-interactive shells such as the commands that `ssh` runs. The dotfiles `.zshenv` loads them, and the install script sources it from `~/.zshenv`.
+Every zsh loads environment variables from these sources, also non-interactive shells such as the commands that `ssh` runs. A later source overrides an earlier one.
 
-Hidden files (e.g. `zsh-env/.gitlab.env`) hold secrets. Git ignores them, and the `sandbox` command denies reading them. A file named `<name>.darwin.env` or `<name>.linux.env` applies only to that operating system.
+1. `zsh-env/*.env`: the environment variables of the dotfiles.
+2. The directories in `DOTFILES_ENV_DIRS`, separated by `:`. Each file in these directories holds one variable: the file name is the name, and the file content is the value, as written.
+3. `zsh-path/*.env`: the directories to add to `PATH`.
 
-Each line of a `.env` file has one of these forms:
+The dotfiles `.zshenv` loads the sources, and the install script sources it from `~/.zshenv`. Login shells load the sources again from `.zprofile`, because on macOS `/etc/zprofile` runs `path_helper`, which moves the system directories in front of the `zsh-path` directories. `PATH` keeps only the first occurrence of each directory.
 
-```bash
-# A comment line
-KEY=value
-KEY="value"
-KEY='value'
-```
+Hidden files (e.g. `zsh-env/.gitlab.env`) hold secrets. Git ignores them, and the `sandbox` command denies reading them. A file named `<name>.darwin.env` or `<name>.linux.env` applies only to that operating system. The files load in name order.
 
-- Blank lines and lines that start with `#` are ignored.
-- One pair of matching quotes around the whole value is removed. There are no escape sequences, and the value keeps everything else, including spaces and quotes.
-- `$HOME` and `${HOME}` become the home directory, anywhere in the value, also inside quotes. `$HOME` is replaced only if the next character cannot continue a variable name, so `$HOMEDIR` stays as written.
-- Nothing else expands: no other variables, and no `~`.
-- Other lines are invalid: for example `export KEY=value`, `KEY=value # comment`, or a line without `=`. The shell skips them. Interactive shells print a warning for each invalid line.
+### Rules of each directory
 
-## The envfile command
+| Directory | Expansions can read | Lines can assign |
+| --- | --- | --- |
+| `zsh-env` | `HOME`, `DOTFILES_PATH` and the variables that earlier lines assign | any variable except the zsh special variables (e.g. `HOME`, `PATH` or `IFS`) |
+| `zsh-path` | all shell parameters | only `PATH` |
 
-`envfile` prints the variables that `.env` files assign. Expansions read only the variables that `--env` sets and the variables that earlier lines assign.
+The shell skips a line that breaks these rules. For example, this file adds the `tt` command to `PATH` only if `zsh-env/.env` sets `DOTFILES_TT_PATH`:
 
 ```bash
-envfile --env HOME="$HOME" zsh-env/herdr.env             # export NAME='value' lines (default)
-envfile --format nul zsh-env/editor.env                  # NAME=value entries, each followed by NUL
-envfile --format envfile zsh-env/editor.env              # NAME="value" lines in the .env format
-envfile --no-expand zsh-env/.gitlab.env                  # refuse all expansions
+# zsh-path/tt.env
+PATH="$PATH${DOTFILES_TT_PATH:+:$DOTFILES_TT_PATH}"
 ```
-
-A variable that the files assign more than once appears once for each assignment, and the last one wins. `envfile` reports each skipped line on stderr as `<file>:<line>: <message>`, and exits with status 1 after it prints the other assignments.
 
 ### Format of the .env files
 
@@ -71,7 +63,7 @@ NAME='value'
 
 - Blank lines and lines that start with `#` are ignored.
 - Quotes count only if one pair of matching quotes encloses the whole value. Other quotes are part of the value.
-- Other lines are invalid: for example `export NAME=value`, `NAME=value # comment`, or a line without `=`. `envfile` skips them.
+- Other lines are invalid: for example `export NAME=value`, `NAME=value # comment`, or a line without `=`. The shell skips them. Interactive shells print a warning for each skipped line.
 
 Quotes and backslashes work as in a POSIX shell, with one addition:
 
@@ -94,7 +86,7 @@ These POSIX parameter expansions are supported. `word` and `pattern` can contain
 | `${NAME#pattern}`, `${NAME##pattern}` | The value without the shortest (`#`) or longest (`##`) prefix that matches `pattern` |
 | `${NAME%pattern}`, `${NAME%%pattern}` | The value without the shortest (`%`) or longest (`%%`) suffix that matches `pattern` |
 
-- `${NAME:=word}`, `${NAME=word}`, `${NAME:?word}` and `${NAME?word}` are not supported. `envfile` skips their lines.
+- `${NAME:=word}`, `${NAME=word}`, `${NAME:?word}` and `${NAME?word}` are not supported. The shell skips their lines.
 - Other syntax stays as written, for example `$(command)`, backquotes, `$1` or `~`. Nothing runs.
 
 For example, with `HOME=/home/me`:
@@ -106,3 +98,17 @@ For example, with `HOME=/home/me`:
 | `LITERAL='$HOME'` | `$HOME` |
 | `ESCAPED="cost: \$5"` | `cost: $5` |
 | `TWO_LINES="first\nsecond"` | `first` and `second` on two lines |
+
+### The envfile command
+
+`envfile` prints the variables that `.env` files assign. Expansions read only the variables that `--env` sets and the variables that earlier lines assign.
+
+```bash
+envfile --env HOME="$HOME" zsh-env/herdr.env             # export NAME='value' lines (default)
+envfile --format nul zsh-env/editor.env                  # NAME=value entries, each followed by NUL
+envfile --format envfile zsh-env/editor.env              # NAME="value" lines in the .env format
+envfile --env PATH="$PATH" --env DOTFILES_PATH="$DOTFILES_PATH" zsh-path/dotfiles.env
+envfile --no-expand zsh-env/.gitlab.env                  # refuse all expansions
+```
+
+A variable that the files assign more than once appears once for each assignment, and the last one wins. `envfile` reports each skipped line on stderr as `<file>:<line>: <message>`, and exits with status 1 after it prints the other assignments.
