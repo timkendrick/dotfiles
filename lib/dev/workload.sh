@@ -194,6 +194,10 @@ project_pod_spec() {
         else . end
       )
     | ($secrets | to_entries | map({index: .key, secret: .value})) as $env_secrets
+    | .containers[0] |= (
+        [.env[] | select(.name == "DEV_STARTUP_ENV_DIR") | .value] as $startup_env_dirs
+        | set_env("DEV_ENV_DIRS"; ($env_secrets | map($env_mount_dir + "/" + .secret)) + $startup_env_dirs | join(":"))
+      )
     | .nodeSelector = {($node_label): $node}
     | .initContainers[0].image = $image
     | .initContainers[0].imagePullPolicy = $pull_policy

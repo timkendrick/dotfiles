@@ -423,7 +423,7 @@ A sync hook brings a worktree in line with its files after they change from outs
 - A checkout sync hook (`checkouts[].hooks.sync`) runs in each changed worktree of the checkout.
 - The project sync hook (`hooks.sync`) runs once in the project root, after the checkout sync hooks.
 
-The hooks run with bash, with the env vars of the project container, including the mounted Secrets. The env var `DEV_HOOK_TRIGGER` names the operation that runs the hook: `add`, `sync`, `handoff`, `merge`, `restore` or `manual`.
+The hooks run with bash, with the env vars of the project container, including the mounted Secrets and `DEV_PROJECT_NODE_PATH`. The env var `DEV_HOOK_TRIGGER` names the operation that runs the hook: `add`, `sync`, `handoff`, `merge`, `restore` or `manual`.
 
 Run the hooks by hand:
 
@@ -530,9 +530,42 @@ dev namespace env mount --existing-secret aws-credentials  # mount another Secre
 dev project env set --project grfn --key API_KEY           # set a key in the project Secret of grfn
 ```
 
-`dev namespace env import` reads `.env` files in the format of the dotfiles (see [Environment files](../README.md#environment-files)). It refuses a file with an invalid line. It stores `$HOME` and `${HOME}` as written, and the project containers expand them when they load the Secret. The project containers also expand `$HOME` and `${HOME}` in values that `set` and `edit` store.
+Each Secret key holds the value of one env var, as written. The project containers do not expand `$HOME` or other variables in Secret values.
 
-Changes to Secret values reach new shells in about a minute, without a restart. `dev namespace env mount` and `dev namespace env unmount` restart the running project containers. To mount a Secret in the containers of one project only, add it to the `secrets` field of the project config instead.
+`dev namespace env import` and `dev project env import` read `.env` files in a subset of the [.env format of the dotfiles](../README.md#format-of-the-env-files). `$HOME` is the only expansion in this subset.
+
+| Line | Value |
+| --- | --- |
+| `NAME=value` | The text after `=`. It cannot contain a backslash. |
+| `NAME='value'` | The text between the quotes, as written |
+| `NAME="value"` | The text between the quotes. `\$`, `\\`, `\"` and `` \` `` give the second character, and `\n` gives a newline. Other backslashes stay. |
+
+- In unquoted and double-quoted values, `$HOME` and `${HOME}` become the home directory of the project containers (`/Users/<username>`, from the namespace settings). `import` stores the result, so the Secret holds the container path.
+- `import` refuses any other `$`, e.g. `$USER` or `${HOME:-x}`. A literal `$` needs single quotes, or `\$` in double quotes.
+- Blank lines and lines that start with `#` are ignored. `import` refuses a file with any other line, and names the file and the line.
+
+For example, with the username `tk`:
+
+| Line | Stored value |
+| --- | --- |
+| `CONFIG=$HOME/.config` | `/Users/tk/.config` |
+| `CONFIG="${HOME}/.config"` | `/Users/tk/.config` |
+| `TOKEN='a$b'` | `a$b` |
+| `TOKEN="a\$b"` | `a$b` |
+| `TOKEN=a$b` | refused |
+
+`edit` shows each key as a `NAME="value"` line in the same format, with `$` escaped as `\$`. It reads the edited lines with the same rules. So values with newlines, quotes or `$` can be edited.
+
+### How the containers load the Secrets
+
+Each project container mounts each Secret as a directory with one file per key. The container lists the directories in `DEV_ENV_DIRS`, separated by `:`, in the mount order above. The startup directory comes last: the container writes values such as `DEV_PROJECT_NODE_PATH` there when it starts. A later directory overrides an earlier one, so the project Secret overrides `dev-env`.
+
+- The startup hook, the shutdown hook and the sync hooks load the directories in `DEV_ENV_DIRS` before they run.
+- Shells load the directories through their startup files. The container also sets `DOTFILES_ENV_DIRS` to the value of `DEV_ENV_DIRS`, so the dotfiles `.zshenv` loads them in every zsh (see [Environment files](../README.md#environment-files)).
+
+Changes to Secret values reach new shells without a restart. After `set`, `unset`, `import` and `edit`, `dev` updates the `dev.env-updated` annotation of the running project pods that mount the Secret. The annotation makes Kubernetes refresh the mounted files within seconds, instead of within about a minute. The log line names the refreshed projects, e.g. `Set TOKEN in dev-env (refreshed: grfn, sites)`, or shows `(not mounted)` if no project mounts the Secret. Open shells and running processes keep their values until they restart.
+
+`dev namespace env mount` and `dev namespace env unmount` restart the running project containers. To mount a Secret in the containers of one project only, add it to the `secrets` field of the project config instead.
 
 ## SSH keys
 

@@ -36,7 +36,7 @@ Start the dev container:
     to its own file in $CA_CERTS_TARGET_DIR, and run update-ca-certificates with sudo.
     A failure logs a warning and does not stop the container.
   - Register the dotfiles configuration in the home directory (scripts/install --config --force),
-    with the env vars of the mounted env secrets in DOTFILES_ENV_MOUNT_DIR
+    with the env vars of the directories in DEV_ENV_DIRS
   - Register the BuildKit sidecar as the docker buildx builder, if DEV_BUILDKIT_ADDR is set
   - Register the SSH key in $SSH_IDENTITY_SOURCE (if present) for outbound SSH connections
   - With DEV_KUBE_CONTEXT set, write $KUBECONFIG_PATH with a context of that name. The context
@@ -257,7 +257,7 @@ done
 
 install_ca_certificates || log "Warning: the CA certificates in ${DEV_CA_CERTS_DIR:-} are not trusted"
 # Load the env secrets in a subshell, so that the SSH server config does not contain their values
-(load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"; "$DOTFILES_PATH/scripts/install" --config --force)
+(load_dev_env; "$DOTFILES_PATH/scripts/install" --config --force)
 register_buildx_builder
 register_ssh_identity
 write_kubeconfig

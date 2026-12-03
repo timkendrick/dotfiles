@@ -16,8 +16,8 @@ Usage: $command_name <startup|shutdown> <trigger>
 Run a lifecycle hook of the project in the project root (DEV_PROJECT_ROOT).
 
 The hook command is the value of DEV_HOOK_STARTUP or DEV_HOOK_SHUTDOWN. Without a command, the
-script does nothing. The command runs with bash, with the env vars of the mounted env secrets in
-DOTFILES_ENV_MOUNT_DIR and of the files in DEV_STARTUP_ENV_DIR. DEV_HOOK_TRIGGER is set to <trigger>.
+script does nothing. The command runs with bash, with the env vars of the directories in
+DEV_ENV_DIRS. DEV_HOOK_TRIGGER is set to <trigger>.
 
 The startup hook writes its exit status to $STARTUP_STATUS_FILE.
 
@@ -47,8 +47,7 @@ case "$hook" in
 esac
 [[ -n "$command" ]] || exit 0
 
-load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"
-load_env_dir "${DEV_STARTUP_ENV_DIR:-}"
+load_dev_env
 export DEV_HOOK_TRIGGER="$trigger"
 log "Running the $hook hook: $command"
 status=0

@@ -49,6 +49,21 @@ test_workload_env_placeholders() {
   done
 }
 
+test_workload_env_dirs() {
+  stub_pod_spec_inputs '{"secrets": ["extra"]}'
+  # shellcheck disable=SC2329
+  mounted_env_secrets() { echo mounted; }
+  local variant env
+  for variant in workspace helper; do
+    env="$(project_pod_spec grfn "$variant" | jq --compact-output '.spec.containers[0].env')"
+    assert_eq "/run/secrets/env/dev-env:/run/secrets/env/mounted:/run/secrets/env/dev-project-grfn-secrets:/run/secrets/env/extra:/tmp/dev-startup-env" \
+      "$(jq --raw-output '.[] | select(.name == "DEV_ENV_DIRS") | .value' <<<"$env")"
+    # shellcheck disable=SC2016
+    assert_eq '$(DEV_ENV_DIRS)' "$(jq --raw-output '.[] | select(.name == "DOTFILES_ENV_DIRS") | .value' <<<"$env")"
+    assert_eq true "$(jq '(map(.name) | index("DEV_ENV_DIRS")) < (map(.name) | index("DOTFILES_ENV_DIRS"))' <<<"$env")"
+  done
+}
+
 test_workload_project_ssh_secrets() {
   stub_pod_spec_inputs '{}'
   local variant secrets

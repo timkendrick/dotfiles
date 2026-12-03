@@ -27,6 +27,8 @@ PROJECT_STATE_SUBPATH="state"
 # Mount path of the whole project volume in the init container of the project pods
 PROJECT_VOLUME_MOUNT="/mnt/dev-project"
 PROJECT_LABEL="dev.project"
+# Pod annotation that the env commands update, so that the kubelet refreshes the mounted env Secrets
+ENV_UPDATED_ANNOTATION="dev.env-updated"
 # Service account of the project containers, which the cluster access setting binds to a role
 PROJECT_SERVICE_ACCOUNT="dev-project"
 # ClusterRoles that the cluster access levels "namespace" and "cluster" bind

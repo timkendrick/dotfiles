@@ -58,14 +58,16 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
-            - name: DOTFILES_ENV_MOUNT_DIR
-              value: /run/secrets/env
             - name: DOTFILES_PLUGIN_MOUNT_DIR
               value: /run/secrets/plugins
             - name: DEV_CA_CERTS_DIR
               value: /run/dev-ca-certificates
             - name: DEV_STARTUP_ENV_DIR
               value: /tmp/dev-startup-env
+            - name: DEV_ENV_DIRS
+            # The dotfiles shells load the same directories
+            - name: DOTFILES_ENV_DIRS
+              value: $(DEV_ENV_DIRS)
           ports:
             - name: ssh
               containerPort: 2222

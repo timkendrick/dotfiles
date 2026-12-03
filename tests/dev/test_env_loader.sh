@@ -1,155 +1,132 @@
 # shellcheck shell=bash
-# Tests of the .env format: the dotfiles .zshenv and lib/dev/env_loader.sh must read it the same way
+# Tests of the .env files that dev imports and edits, and of the env loader of the dev containers
+# The .env lines in single quotes contain $ and backslashes for dev, not for bash.
+# shellcheck disable=SC2016
 
-# A .env file with every case of the format, and the values that it sets with HOME=/h
-env_format_fixture() {
-  cat <<'EOF'
-# comment
-PLAIN=value
-DOUBLE="two words"
-SINGLE='single $HOME'
-BRACED=${HOME}/a
-BARE=$HOME/b
-LONGER_NAME=$HOMEDIR/c
-AT_END=x$HOME
-OTHER_VAR=a$b
-EMPTY=
-LONE_QUOTE="
-MISMATCHED="a'
-EQUALS=a=b
-SPACES=  padded  
+LITERAL_FIXTURE="$TESTS_PATH/fixtures/literal.env"
+LITERAL_EXPECTED="$TESTS_PATH/fixtures/literal.expected"
 
-export EXPORTED=1
-NO_EQUALS
-1BAD=x
-EOF
-}
-
-env_format_expected() {
-  cat <<'EOF'
-PLAIN=value
-DOUBLE=two words
-SINGLE=single /h
-BRACED=/h/a
-BARE=/h/b
-LONGER_NAME=$HOMEDIR/c
-AT_END=x/h
-OTHER_VAR=a$b
-EMPTY=
-LONE_QUOTE="
-MISMATCHED="a'
-EQUALS=a=b
-SPACES=  padded  
-EOF
-}
-
-ENV_FORMAT_NAMES=(PLAIN DOUBLE SINGLE BRACED BARE LONGER_NAME AT_END OTHER_VAR EMPTY LONE_QUOTE MISMATCHED EQUALS SPACES)
-
-# Copy the dotfiles .zshenv into ./dotfiles, next to a zsh-env directory
-setup_zshenv() {
-  mkdir -p dotfiles/zsh-env
-  cp "$DOTFILES_PATH/.zshenv" dotfiles/.zshenv
-}
-
-# Run zsh without startup files, source the copied .zshenv, and run a command
-# Usage: run_zshenv [<zsh option>...] <command>
-run_zshenv() {
-  local command="${*: -1}"
-  local options=("${@:1:$#-1}")
-  env -u DOTFILES_ENV_MOUNT_DIR -u DEV_STARTUP_ENV_DIR HOME=/h ${ENV_OVERRIDES[@]+"${ENV_OVERRIDES[@]}"} \
-    zsh -f ${options[@]+"${options[@]}"} -c "source dotfiles/.zshenv; $command"
-}
-ENV_OVERRIDES=()
-
-# Print NAME=value for each name of the format fixture, from a zsh that loaded the fixture
-print_zshenv_values() {
-  # shellcheck disable=SC2016
-  run_zshenv 'for name in '"${ENV_FORMAT_NAMES[*]}"'; do print -r -- "$name=${(P)name}"; done'
-}
-
-test_env_loader_zshenv_format() {
-  setup_zshenv
-  env_format_fixture >dotfiles/zsh-env/fixture.env
-  assert_eq "$(env_format_expected)" "$(print_zshenv_values 2>&1)"
-  assert_eq "" "$(run_zshenv 'print -r -- ${EXPORTED-unset}${NO_EQUALS-}' 2>&1 | grep -v unset)"
-}
-
-test_env_loader_import_format() {
-  env_format_fixture | grep -v -e '^export ' -e '^NO_EQUALS$' -e '^1BAD=' >fixture.env
-  local entry values=""
-  while IFS= read -r -d '' entry; do
-    HOME=/h expand_env_value "${entry#*=}"
-    values+="${entry%%=*}=$env_expanded_value"$'\n'
-  done < <(read_env_file fixture.env)
-  assert_eq "$(env_format_expected)" "${values%$'\n'}"
-}
-
-test_env_loader_import_refuses_invalid_lines() {
-  printf 'A=1\nexport B=2\n' >a.env
-  assert_contains "$( (read_env_file a.env) 2>&1)" "a.env:2: invalid environment variable name: export B"
-  printf 'A=1\n\nNO_EQUALS\n' >b.env
-  assert_contains "$( (read_env_file b.env) 2>&1)" "b.env:3: expected KEY=VALUE, found: NO_EQUALS"
-}
-
-# Write a mounted secret with one env var per file
-write_secret_dir() {
-  mkdir -p secrets/s1 startup
-  printf '%s\n' '$HOME/secret' >secrets/s1/SECRET
-  printf 'from-secret' >secrets/s1/OVERRIDDEN
-  printf 'from-secret' >secrets/s1/STARTUP_OVERRIDDEN
-  printf 'x' >secrets/s1/not-a-name
-  printf 'from-startup' >startup/STARTUP_OVERRIDDEN
-}
-
-test_env_loader_secret_dirs_zshenv() {
-  setup_zshenv
-  write_secret_dir
-  printf 'OVERRIDDEN=from-env-file\nSTARTUP_OVERRIDDEN=from-env-file\n' >dotfiles/zsh-env/a.env
-  ENV_OVERRIDES=(DOTFILES_ENV_MOUNT_DIR="$PWD/secrets" DEV_STARTUP_ENV_DIR="$PWD/startup")
-  # shellcheck disable=SC2016
-  assert_eq "/h/secret from-secret from-startup" \
-    "$(run_zshenv 'print -r -- "$SECRET $OVERRIDDEN $STARTUP_OVERRIDDEN"')"
-}
-
-test_env_loader_secret_dirs_dev() {
-  write_secret_dir
+# Print NAME=value<NUL> for each variable that a file of POSIX shell assignments sets
+print_expected_assignments() {
   (
-    HOME=/h
-    load_env_dirs "$PWD/secrets"
-    load_env_dir "$PWD/startup"
-    assert_eq "/h/secret from-secret from-startup" "$SECRET $OVERRIDDEN $STARTUP_OVERRIDDEN"
+    # shellcheck source=/dev/null
+    source "$1"
+    local name
+    while IFS= read -r name; do
+      printf '%s=%s\0' "$name" "${!name}"
+    done < <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$1")
   )
 }
 
-test_env_loader_zshenv_overrides_and_filters() {
-  setup_zshenv
-  printf 'VISUAL=nvim\n' >dotfiles/zsh-env/editor.env
-  printf 'OS_ONLY=darwin\n' >dotfiles/zsh-env/os.darwin.env
-  printf 'OS_ONLY=linux\n' >dotfiles/zsh-env/os.linux.env
-  ENV_OVERRIDES=(VISUAL=vim)
-  local os
-  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-  # shellcheck disable=SC2016
-  assert_eq "nvim $os" "$(run_zshenv 'print -r -- "$VISUAL $OS_ONLY"')"
+test_env_import_reads_the_literal_fixture() {
+  print_expected_assignments "$LITERAL_EXPECTED" >expected
+  read_env_file "$LITERAL_FIXTURE" >actual
+  cmp expected actual || fail "the values of $LITERAL_FIXTURE differ from $LITERAL_EXPECTED"
 }
 
-test_env_loader_zshenv_skips_unreadable_files() {
-  setup_zshenv
-  printf 'SECRET=x\n' >dotfiles/zsh-env/.secret.env
-  printf 'PUBLIC=y\n' >dotfiles/zsh-env/public.env
-  chmod 000 dotfiles/zsh-env/.secret.env
-  # shellcheck disable=SC2016
-  assert_eq "unset y" "$(run_zshenv 'print -r -- "${SECRET-unset} $PUBLIC"' 2>&1)"
+# Print the reason why dev refuses a .env line
+refusal() {
+  printf '%s\n' "$1" >a.env
+  { (read_env_file a.env) >/dev/null; } 2>&1 || true
 }
 
-test_env_loader_zshenv_warns_only_when_interactive() {
-  setup_zshenv
-  printf 'A=1\nNO_EQUALS\n' >dotfiles/zsh-env/a.env
-  assert_eq "" "$(run_zshenv 'true' 2>&1)"
-  assert_contains "$(run_zshenv -i 'true' 2>&1)" "a.env:2: skipped invalid line"
+test_env_import_expands_home_to_the_container_home() {
+  env_home_dir=/Users/tk
+  printf '%s\n' 'A=$HOME/a' 'B="${HOME}b"' "C='\$HOME'" 'D="\$HOME"' >a.env
+  assert_eq 'A=/Users/tk/a
+B=/Users/tkb
+C=$HOME
+D=$HOME' "$(read_env_file a.env | tr '\0' '\n')"
 }
 
-test_env_loader_zshenv_leaves_no_functions() {
-  setup_zshenv
-  assert_eq "" "$(run_zshenv 'print -l -- ${(k)functions[(I)_dotfiles_env_*]}')"
+# shellcheck disable=SC2034 # set_env_home_dir reads namespace and settings_json
+test_env_home_dir_is_the_container_home() {
+  namespace=ns
+  settings_json='{"username": "tk"}'
+  set_env_home_dir
+  assert_eq /Users/tk "$env_home_dir"
+  settings_json='{}'
+  assert_contains "$( (set_env_home_dir) 2>&1)" "namespace ns has no username setting"
+}
+
+test_env_import_refuses_lines_outside_the_subset() {
+  env_home_dir=/Users/tk
+  assert_contains "$(refusal 'A=$USER')" 'a.env:1: A: $HOME and ${HOME} are the only expansions'
+  assert_contains "$(refusal 'A=$HOMEDIR')" 'a.env:1: A: $HOME and ${HOME} are the only expansions'
+  assert_contains "$(refusal 'A="${HOME:-x}"')" 'a.env:1: A: $HOME and ${HOME} are the only expansions'
+  assert_contains "$(refusal 'A="cost $5"')" 'a.env:1: A: $HOME and ${HOME} are the only expansions'
+  assert_contains "$(refusal 'A=a\b')" 'a.env:1: A: an unquoted value cannot contain \, use quotes'
+  assert_contains "$(refusal 'A="a\"')" 'a.env:1: A: a double-quoted value cannot end with a backslash'
+  assert_contains "$(refusal 'export B=2')" 'a.env:1: invalid environment variable name: export B'
+  assert_contains "$(refusal 'NO_EQUALS')" 'a.env:1: expected NAME=value, found: NO_EQUALS'
+}
+
+test_env_import_reports_the_line_number() {
+  printf '# comment\n\nA=1\nB=$x\n' >a.env
+  assert_contains "$({ (read_env_file a.env) >/dev/null; } 2>&1)" 'a.env:4: B: $HOME and ${HOME} are the only expansions'
+}
+
+# shellcheck disable=SC2154 # parse_env_line sets env_line_value
+test_env_format_round_trips() {
+  local value
+  for value in '' 'plain' 'a b' $'two\nlines\n' 'a"b' "it's" 'a$b' 'a`b`' 'a\b' 'a\nb' "\\" '$HOME'; do
+    parse_env_line "X=$(format_env_value "$value")"
+    assert_eq "$value" "$env_line_value"
+  done
+  assert_eq '"a\\b\"c\$d\`e\nf"' "$(format_env_value $'a\\b"c$d`e\nf')"
+}
+
+# The stubs and the variables replace the inputs of cmd_env_edit.
+# shellcheck disable=SC2034,SC2329
+test_env_edit_round_trips_the_values() {
+  DOTFILES_PATH="$PWD/dotfiles"
+  mkdir -p dotfiles/bin
+  printf '#!/usr/bin/env bash\ncat\n' >dotfiles/bin/edit
+  chmod +x dotfiles/bin/edit
+  local original='{}' key value
+  for key in PLAIN MULTI QUOTES; do
+    case "$key" in
+      PLAIN) value='value' ;;
+      MULTI) value=$'line1\nline2\n' ;;
+      QUOTES) value='a"b'\''c$d\e' ;;
+    esac
+    original="$(ENCODED="$(printf '%s' "$value" | base64_encode)" jq --arg key "$key" '.[$key] = env.ENCODED' <<<"$original")"
+  done
+  secret_data() { printf '%s' "$original"; }
+  set_env_home_dir() { env_home_dir=/Users/tk; }
+  write_secret_data() { printf '%s' "$2" >stored.json; }
+  opt_secret=dev-env
+  opt_project=""
+  work_dir=""
+  cmd_env_edit 2>/dev/null
+  for key in PLAIN MULTI QUOTES; do
+    assert_eq "$(jq --raw-output --arg key "$key" '.[$key]' <<<"$original")" \
+      "$(jq --raw-output --arg key "$key" '.[$key]' stored.json)"
+  done
+}
+
+# Write two env directories with one env var per file
+write_env_dirs() {
+  mkdir -p secrets startup
+  printf '%s\n' '$HOME/secret' >secrets/SECRET
+  printf 'from-secret' >secrets/OVERRIDDEN
+  printf 'x' >secrets/not-a-name
+  printf 'from-startup' >startup/OVERRIDDEN
+}
+
+# shellcheck disable=SC2034 # load_dev_env reads DEV_ENV_DIRS
+test_env_loader_dev_env_dirs() {
+  write_env_dirs
+  (
+    DEV_ENV_DIRS="$PWD/secrets:$PWD/missing:$PWD/startup"
+    load_dev_env
+    assert_eq '$HOME/secret from-startup' "$SECRET $OVERRIDDEN"
+  )
+}
+
+test_env_loader_without_dev_env_dirs() {
+  (
+    unset DEV_ENV_DIRS
+    load_dev_env
+  )
 }

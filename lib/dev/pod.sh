@@ -408,7 +408,7 @@ cmd_run_hooks() {
   local project_hook="$3"
   shift 3
   [[ $(($# % 2)) -eq 0 ]] || die "invalid hook arguments"
-  load_env_dirs "${DOTFILES_ENV_MOUNT_DIR:-}"
+  load_dev_env
   export DEV_HOOK_TRIGGER="$trigger"
   while [[ $# -gt 0 ]]; do
     log "Running the sync hook in $1: $2"

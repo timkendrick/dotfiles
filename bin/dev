@@ -77,10 +77,11 @@ Namespace commands:
       unset --key <key> [--key <key>]...
                                Remove keys
       import [--replace] <file>...
-                               Set keys from .env files (see README.md). Quotes are removed.
-                               \$HOME stays as written: the project containers expand it.
+                               Set keys from .env files (see docs/dev.md). \$HOME becomes the
+                               home directory of the project containers. Other expansions are
+                               refused.
                                With --replace, remove all keys not in the files.
-      edit                     Edit the keys as KEY=VALUE lines in the editor. Quotes are kept.
+      edit                     Edit the keys as KEY="value" lines in the editor
       mount --existing-secret <name>
                                Mount another secret of the namespace in all project containers
       unmount --existing-secret <name>
