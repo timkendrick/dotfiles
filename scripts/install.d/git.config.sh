@@ -1,3 +1,4 @@
+git config set --global pull.rebase true       # Always rebase when pulling
 git config set --global rebase.autosquash true # Automatically squash fixup! and squash! commits when rebasing
 git config set --global rebase.updateRefs true # Update branch references when rebasing
 
