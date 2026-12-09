@@ -520,6 +520,11 @@ url = "https://get.helm.sh/helm-v3.18.4-linux-amd64.tar.gz"
 checksum = "sha256:041849741550b20710d7ad0956e805ebd960b483fe978864f8e7fdd03ca84ec8"
 url = "https://get.helm.sh/helm-v3.18.4-darwin-arm64.tar.gz"
 
+[[tools."herdr:AVGVSTVS96/herdr-drovr"]]
+version = "03f38ed"
+backend = "herdr:AVGVSTVS96/herdr-drovr"
+specifiers = ["latest"]
+
 [[tools."herdr:JanTvrdik/herdr-command-palette"]]
 version = "eab9400"
 backend = "herdr:JanTvrdik/herdr-command-palette"

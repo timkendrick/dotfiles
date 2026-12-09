@@ -49,6 +49,18 @@ command = "jt.command-palette.open"
 description = "Command palette"
 
 [[keys.command]]
+key = "prefix+M"
+type = "plugin_action"
+command = "drovr.move-tab"
+description = "move tab to workspace"
+
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "drovr.move-pane"
+description = "move pane to tab"
+
+[[keys.command]]
 key = "prefix+f"
 type = "popup"
 command = "tv | tr -d '\\n' | pbcopy"

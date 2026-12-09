@@ -68,6 +68,7 @@ yq = "latest"
 "github:docker/compose" = "latest"
 "github:microsoft/go-sqlcmd" = "latest"
 "go:github.com/dolmen-go/docker-list-context" = "latest"
+"herdr:AVGVSTVS96/herdr-drovr" = "latest"
 "herdr:JanTvrdik/herdr-command-palette" = "latest"
 "herdr:beyondlex/herdr-recent-navigator" = { version = "latest", depends = ["rust"] }
 "herdr:iurysza/termscope" = { version = "latest", depends = ["television"] }
