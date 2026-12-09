@@ -49,6 +49,7 @@ tree-sitter = "latest"
 ty = "latest"
 uv = "latest"
 watchexec = "latest"
+yq = "latest"
 "aqua:docker/cli" = "latest"
 "aqua:duckdb/duckdb" = "latest"
 "aqua:herdrdev/herdr" = "latest"
@@ -61,18 +62,18 @@ watchexec = "latest"
 "duckdb:httpfs" = "latest"
 "duckdb:postgres_scanner" = "latest"
 "duckdb:spatial" = "latest"
+"github:RivoLink/leaf" = "latest"
 "github:backnotprop/plannotator" = "latest"
 "github:docker/buildx" = { version = "latest", bin = "docker-buildx" }
 "github:docker/compose" = "latest"
 "github:microsoft/go-sqlcmd" = "latest"
-"github:RivoLink/leaf" = "latest"
 "go:github.com/dolmen-go/docker-list-context" = "latest"
-"herdr:beyondlex/herdr-recent-navigator" = { version = "latest", depends = ["rust"] }
-"herdr:qu8n/herdr-automatic-rename" = "latest"
-"herdr:jhochenbaum/herdr-hunk-diff" = { version = "latest", depends = ["node"] }
 "herdr:JanTvrdik/herdr-command-palette" = "latest"
-"herdr:mroth/herdr-jj-status" = "latest"
+"herdr:beyondlex/herdr-recent-navigator" = { version = "latest", depends = ["rust"] }
 "herdr:iurysza/termscope" = { version = "latest", depends = ["television"] }
+"herdr:jhochenbaum/herdr-hunk-diff" = { version = "latest", depends = ["node"] }
+"herdr:mroth/herdr-jj-status" = "latest"
+"herdr:qu8n/herdr-automatic-rename" = "latest"
 "npm:@earendil-works/pi-coding-agent" = "latest"
 "npm:bash-language-server" = "latest"
 "npm:typescript" = "latest"
@@ -91,7 +92,6 @@ watchexec = "latest"
 "pi:pi-web-search" = "latest"
 "pipx:huggingface_hub" = "latest"
 "skill:rodbv/socratic-skills" = { version = "ref:main", skills = ["guide-me", "quiz-me"] }
-yq = "latest"
 
 [settings]
 experimental = true
