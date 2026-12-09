@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  local command_name
+  command_name="$(basename "$0")"
+  cat <<EOF
+Usage: $command_name <command> <arg> [options] [-- <duckdb-args>...]
+
+Introspect Parquet files using DuckDB.
+
+Commands:
+  info <file>              Show file size, row count, row groups, columns and compression
+  schema <file>            Show column names and types
+  inspect <file> [-n N]    Show rows (-n N: first N rows, -n -N: last N rows)
+  sql <query>              Run a SQL query (reference files directly, e.g. FROM './data.parquet')
+  completions <shell>      Print shell completions (zsh or bash)
+
+Options:
+  -h, --help               Show this help message and exit
+
+Arguments after -- are passed to duckdb (e.g. -- -csv).
+
+Examples:
+  $command_name info events.parquet
+  $command_name inspect events.parquet -n -20
+  $command_name sql "SELECT city, count(*) n FROM './events.parquet' GROUP BY city" -- -csv
+  source <($command_name completions zsh)
+  eval "\$($command_name completions bash)"
+EOF
+}
+
+zsh_completions() {
+  cat <<'EOF'
+#compdef pq
+
+_pq() {
+  local curcontext="$curcontext" state line
+  typeset -A opt_args
+  local -a commands=(
+    'info:show file size, row count, row groups, columns and compression'
+    'schema:show column names and types'
+    'inspect:show rows'
+    'sql:run a SQL query'
+    'completions:print shell completions'
+  )
+
+  _arguments -C \
+    '(- *)'{-h,--help}'[show help]' \
+    '1:command:->command' \
+    '*::argument:->argument' && return 0
+
+  case $state in
+    command)
+      _describe -t commands 'pq command' commands
+      ;;
+    argument)
+      if (( ${${(@)words[1,CURRENT-1]}[(I)--]} )); then
+        _message 'duckdb arguments'
+        return 0
+      fi
+      case $words[1] in
+        info | schema)
+          _arguments \
+            '(- *)'{-h,--help}'[show help]' \
+            '1:parquet file:_files -g "*.parquet(-.)"'
+          ;;
+        inspect)
+          _arguments \
+            '(- *)'{-h,--help}'[show help]' \
+            '-n+[number of rows (negative for tail)]:number of rows (negative for tail):' \
+            '1:parquet file:_files -g "*.parquet(-.)"'
+          ;;
+        sql)
+          _arguments \
+            '(- *)'{-h,--help}'[show help]' \
+            '1:SQL query:'
+          ;;
+        completions)
+          _arguments '1:shell:(zsh bash)'
+          ;;
+      esac
+      ;;
+  esac
+}
+
+if [[ $zsh_eval_context[-1] == loadautofunc ]]; then
+  _pq "$@"
+else
+  compdef _pq pq
+fi
+EOF
+}
+
+bash_completions() {
+  cat <<'EOF'
+_pq() {
+  local cur="${COMP_WORDS[COMP_CWORD]}"
+  local prev="${COMP_WORDS[COMP_CWORD-1]}"
+  local command="${COMP_WORDS[1]}"
+  local i
+
+  for ((i = 1; i < COMP_CWORD; i++)); do
+    if [[ "${COMP_WORDS[i]}" == "--" ]]; then
+      return 0
+    fi
+  done
+
+  if ((COMP_CWORD == 1)); then
+    COMPREPLY=($(compgen -W "info schema inspect sql completions -h --help" -- "$cur"))
+    return 0
+  fi
+
+  case "$command" in
+    info | schema | inspect)
+      if [[ "$command" == "inspect" && "$prev" == "-n" ]]; then
+        return 0
+      fi
+      if [[ "$cur" == -* ]]; then
+        if [[ "$command" == "inspect" ]]; then
+          COMPREPLY=($(compgen -W "-n -h --help" -- "$cur"))
+        else
+          COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
+        fi
+        return 0
+      fi
+      compopt -o filenames 2>/dev/null
+      COMPREPLY=($(compgen -d -- "$cur") $(compgen -f -X '!*.parquet' -- "$cur"))
+      ;;
+    completions)
+      if ((COMP_CWORD == 2)); then
+        COMPREPLY=($(compgen -W "zsh bash" -- "$cur"))
+      fi
+      ;;
+  esac
+}
+
+complete -F _pq pq
+EOF
+}
+
+fail_usage() {
+  echo "Error: $1" >&2
+  usage >&2
+  exit 1
+}
+
+sql_string() {
+  local quote="'"
+  printf "'%s'" "${1//$quote/$quote$quote}"
+}
+
+if [[ $# -eq 0 ]]; then
+  fail_usage "missing command"
+fi
+
+command="$1"
+shift
+
+case "$command" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  info | schema | inspect | sql) ;;
+  completions)
+    [[ $# -eq 1 ]] || fail_usage "completions requires exactly one shell (zsh or bash)"
+    case "$1" in
+      zsh) zsh_completions ;;
+      bash) bash_completions ;;
+      *) fail_usage "unsupported shell: $1" ;;
+    esac
+    exit 0
+    ;;
+  *) fail_usage "unknown command: $command" ;;
+esac
+
+target=""
+row_count=""
+duckdb_args=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      duckdb_args+=("$@")
+      break
+      ;;
+    -n)
+      [[ "$command" == "inspect" ]] || fail_usage "-n is only supported by inspect"
+      [[ $# -ge 2 ]] || fail_usage "-n requires a value"
+      row_count="$2"
+      shift 2
+      ;;
+    -n*)
+      [[ "$command" == "inspect" ]] || fail_usage "-n is only supported by inspect"
+      row_count="${1#-n}"
+      shift
+      ;;
+    *)
+      [[ -z "$target" ]] || fail_usage "unexpected argument: $1"
+      target="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ -z "$target" ]]; then
+  if [[ "$command" == "sql" ]]; then
+    fail_usage "missing query"
+  fi
+  fail_usage "missing file"
+fi
+
+if [[ -n "$row_count" && ! "$row_count" =~ ^-?[0-9]+$ ]]; then
+  fail_usage "-n must be an integer: $row_count"
+fi
+
+case "$command" in
+  info)
+    file="$(sql_string "$target")"
+    query="
+      SELECT
+        f.file_name AS \"File\",
+        format_bytes(f.file_size_bytes::BIGINT) AS \"Size\",
+        format('{:,}', f.num_rows) AS \"Rows\",
+        f.num_row_groups AS \"Row Groups\",
+        (SELECT count(*) FROM (DESCRIBE SELECT * FROM read_parquet($file))) AS \"Columns\",
+        (SELECT string_agg(DISTINCT compression, ', ' ORDER BY compression) FROM parquet_metadata($file)) AS \"Compression\"
+      FROM parquet_file_metadata($file) f;"
+    duckdb_args=(-line ${duckdb_args[@]+"${duckdb_args[@]}"})
+    ;;
+  schema)
+    query="DESCRIBE SELECT * FROM read_parquet($(sql_string "$target"));"
+    ;;
+  inspect)
+    file="$(sql_string "$target")"
+    if [[ -z "$row_count" ]]; then
+      query="SELECT * FROM read_parquet($file);"
+    elif [[ "$row_count" == -* ]]; then
+      query="
+        SELECT * EXCLUDE (file_row_number)
+        FROM (
+          SELECT * FROM read_parquet($file, file_row_number = true)
+          ORDER BY file_row_number DESC
+          LIMIT ${row_count#-}
+        )
+        ORDER BY file_row_number;"
+    else
+      query="SELECT * FROM read_parquet($file) LIMIT $row_count;"
+    fi
+    ;;
+  sql)
+    query="$target"
+    ;;
+esac
+
+exec duckdb ${duckdb_args[@]+"${duckdb_args[@]}"} -c "$query"
