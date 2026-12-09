@@ -1,5 +1,6 @@
 git config set --global pull.rebase true       # Always rebase when pulling
-git config set --global rebase.autosquash true # Automatically squash fixup! and squash! commits when rebasing
+git config set --global rebase.autoStash true  # Automatically stash changes before rebasing and reapply afterwards
+git config set --global rebase.autoSquash true # Automatically squash fixup! and squash! commits when rebasing
 git config set --global rebase.updateRefs true # Update branch references when rebasing
 
 # Assign author name and email if provided via environment variables
