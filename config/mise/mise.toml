@@ -58,6 +58,7 @@ yq = "latest"
 "duckdb:avro" = "latest"
 "duckdb:aws" = "latest"
 "duckdb:azure" = "latest"
+"duckdb:cache_httpfs" = { version = "latest", repository = "community" }
 "duckdb:ducklake" = "latest"
 "duckdb:httpfs" = "latest"
 "duckdb:postgres_scanner" = "latest"

@@ -305,6 +305,11 @@ version = "2.0.1"
 backend = "duckdb:azure"
 specifiers = ["latest"]
 
+[[tools."duckdb:cache_httpfs"]]
+version = "2.0.1"
+backend = "duckdb:cache_httpfs"
+specifiers = ["latest"]
+
 [[tools."duckdb:ducklake"]]
 version = "2.0.1"
 backend = "duckdb:ducklake"
