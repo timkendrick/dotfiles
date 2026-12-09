@@ -49,12 +49,6 @@ command = "jt.command-palette.open"
 description = "Command palette"
 
 [[keys.command]]
-key = "prefix+m"
-type = "plugin_action"
-command = "osamahbeig.pane-mover.open"
-description = "move this pane"
-
-[[keys.command]]
 key = "prefix+f"
 type = "popup"
 command = "tv | tr -d '\\n' | pbcopy"

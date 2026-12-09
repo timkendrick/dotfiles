@@ -72,7 +72,6 @@ watchexec = "latest"
 "herdr:jhochenbaum/herdr-hunk-diff" = { version = "latest", depends = ["node"] }
 "herdr:JanTvrdik/herdr-command-palette" = "latest"
 "herdr:mroth/herdr-jj-status" = "latest"
-"herdr:osamahbeig/herdr-pane-mover" = "latest"
 "herdr:iurysza/termscope" = { version = "latest", depends = ["television"] }
 "npm:@earendil-works/pi-coding-agent" = "latest"
 "npm:bash-language-server" = "latest"

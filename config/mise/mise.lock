@@ -545,11 +545,6 @@ version = "40588ef"
 backend = "herdr:mroth/herdr-jj-status"
 specifiers = ["latest"]
 
-[[tools."herdr:osamahbeig/herdr-pane-mover"]]
-version = "a9fde7a"
-backend = "herdr:osamahbeig/herdr-pane-mover"
-specifiers = ["latest"]
-
 [[tools."herdr:qu8n/herdr-automatic-rename"]]
 version = "0.15.0"
 backend = "herdr:qu8n/herdr-automatic-rename"
