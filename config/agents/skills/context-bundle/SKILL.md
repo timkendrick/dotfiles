@@ -22,15 +22,15 @@ Each line of a bundle is one of these items:
 | ----------------------------------- | -------------------------------------------------------------- |
 | `# @<rev>`                          | Bundle revision pin. Recognized only on line 1. Optional.      |
 | `# <text>`                          | Group heading. Optional.                                       |
-| `<path>[:N[-M]][:@<rev>] [# note]`  | File reference, with an optional note.                         |
+| `<path>:N[-M][:@<rev>] [# note]`    | File reference, with an optional note.                         |
 | (blank)                             | Ignored.                                                       |
 
-A file reference has these parts:
+A file reference must have a line range. A file reference has these parts:
 
 - `<path>`: the file path, relative to the project directory. The file must be inside the project directory.
 - `:N`: read line N only.
-- `:N-M`: read lines N to M.
-- No line range: read the whole file.
+- `:N-M`: read lines N to M. Line numbers start at 1. For a whole file, use `:1-N`, where N is the line count of the file.
+- `:0`: declare an empty file. The file must exist and have 0 lines.
 - `:@<rev>`: read the file at revision `<rev>`. This overrides the bundle pin.
 - `# note`: an explanation of why the slice matters. Put whitespace before the `#`.
 
@@ -60,7 +60,8 @@ src/auth/session.ts:@@           # uncommitted edits from this session
 # Patterns to follow
 src/billing/invoice-token.ts:12-60
 # Tests
-test/auth/token.test.ts
+test/auth/token.test.ts:1-142
+test/auth/__init__.py:0          # the package marker must stay empty
 ```
 
 ## Pack a bundle
@@ -71,7 +72,9 @@ test/auth/token.test.ts
    - jj: use the ID from `jj log -r @ --no-graph -T commit_id`. This command records the working copy first, so the ID includes uncommitted edits.
 3. In git, add `:@@` to each entry that refers to uncommitted edits.
 4. Add an entry for each slice that the consumer needs:
-   - Use line ranges in preference to whole files. Read a whole file only when all of it is relevant.
+   - Use partial line ranges in preference to whole files. Include a whole file only when all of it is relevant.
+   - For a whole file, use `:1-N`, where N is the line count of the file. `wc -l` gives the line count, plus 1 if the file does not end with a newline.
+   - For an empty file, use `:0`.
    - Widen each range to include the complete function, type, or block.
    - Include existing implementations that the consumer must imitate.
    - If the work changes code, include the related tests.
@@ -116,11 +119,20 @@ test/auth/token.test.ts
 
 The output is Markdown:
 
-- The first lines show the bundle revision.
+- The first line is a `#` heading with the absolute path of the bundle file. If the bundle comes from stdin, the heading shows `<stdin>`.
 - Bundle headings become `##` headings.
-- Each entry has a `###` heading with its path and line range. The heading shows a revision only if it is different from the bundle revision.
+- Each entry has a `###` heading. The heading starts with the 8-character commit ID of the entry revision, followed by the path.
+- If the range is the whole file, the heading shows only the path. Otherwise, the heading shows the line range and the line count of the file.
+- The commit ID `00000000` means the working copy. It does not refer to a commit.
 - The note of the entry follows its heading.
-- A fenced block shows the content with the original line numbers.
+- A fenced block shows the content with the original line numbers. For an empty file, the text `(empty file)` replaces the block.
+
+Example:
+
+```
+### 3f9c2e1a src/auth/token.ts:40-85 (of 300 lines)
+### 00000000 src/auth/session.ts
+```
 
 If an entry fails, the output shows an error in its place. The script continues with the other entries, and the exit status is 1.
 
@@ -137,7 +149,7 @@ scripts/bundle --help
 - Without `--project`, bundle paths are relative to the repository root. If there is no repository, they are relative to the current directory.
 - The script searches upward from the project directory for a `.jj` or `.git` directory. jj has priority. Use `--vcs` to override this.
 - `--vcs none` reads every file from disk. Every pinned revision is then an error.
-- `validate` prints one line per issue, in the form `<file>:<line>: error|warning: <entry>: <message>`. The exit status is 1 if there are errors. These conditions cause a warning only:
+- `validate` prints one line per issue, in the form `<file>:<line>: error|warning: <entry>: <message>`. `<file>` is the absolute path of the bundle file, or `<stdin>`. The exit status is 1 if there are errors. These conditions cause a warning only:
   - Entries that overlap for the same file and revision.
   - Slices that contain lines longer than 1000 bytes. Read tools can cut long lines, so the consumer can lose content. Replace these entries, or use narrower ranges that exclude the long lines.
 - `validate` then prints a summary on stderr. The first line gives the number of entries, files, and revisions, and the total lines and size of the slices that resolve. The second line gives the number of errors and warnings. Example:

@@ -32,11 +32,12 @@ Use "-" as <bundle-file> to read the bundle from stdin.
 Bundle grammar (one item per line):
   # @<rev>                         Bundle revision pin. Recognized only on line 1.
   # <text>                         Group heading.
-  <path>[:N[-M]][:@<rev>] [# note] File reference with an optional note.
+  <path>:N[-M][:@<rev>] [# note]   File reference with an optional note.
   (blank line)                     Ignored.
 
   :N        Read line N only.
-  :N-M      Read lines N to M.
+  :N-M      Read lines N to M. A whole file is :1-<line count>.
+  :0        Declare an empty file. The file must exist and have 0 lines.
   :@<rev>   Read the file at <rev>. This overrides the bundle pin.
   :@@       Read the file from the working copy.
   # note    A note must have whitespace before the "#".
@@ -55,7 +56,11 @@ Example:
   src/auth/session.ts:@@      # uncommitted edits
   docs/release\ notes.md:3-9
   # Tests
-  test/auth/token.test.ts
+  test/auth/token.test.ts:1-120
+  test/auth/__init__.py:0
+
+In the unpack output, each entry heading starts with the 8-character commit
+ID of its revision. The ID 00000000 means the working copy.
 EOF
 }
 
@@ -148,9 +153,9 @@ bundle_lines=()
 read_bundle() {
   local line
   if [[ $bundle_file == "-" ]]; then
-    bundle_name="stdin"
+    bundle_name="<stdin>"
   elif [[ -f $bundle_file ]]; then
-    bundle_name=$(printf '%s' "$bundle_file" | tr -s '/')
+    bundle_name=$(physical_path "$(dirname -- "$bundle_file")")/$(basename -- "$bundle_file")
   else
     log "bundle file not found: $bundle_file"
     exit 1
@@ -305,7 +310,7 @@ scan_ref() {
 }
 
 # Classifies one bundle line. Sets the line_* globals.
-# line_end is 0 for a whole-file reference.
+# line_start and line_end are 0 for an empty-file reference.
 parse_line() {
   local number=$1 raw=$2 text spec
   line_text=""
@@ -358,20 +363,22 @@ parse_line() {
     return
   fi
   line_rev=${BASH_REMATCH[6]}
-  if [[ -n ${BASH_REMATCH[2]} ]]; then
-    line_start=$((10#${BASH_REMATCH[2]}))
-    line_end=$line_start
-    if [[ -n ${BASH_REMATCH[4]} ]]; then
-      line_end=$((10#${BASH_REMATCH[4]}))
-    fi
-    if [[ $line_start -lt 1 ]]; then
+  if [[ -z ${BASH_REMATCH[2]} ]]; then
+    line_error="missing line range"
+    return
+  fi
+  line_start=$((10#${BASH_REMATCH[2]}))
+  line_end=$line_start
+  if [[ -n ${BASH_REMATCH[4]} ]]; then
+    line_end=$((10#${BASH_REMATCH[4]}))
+    if [[ $line_start -lt 1 || $line_end -lt 1 ]]; then
       line_error="line numbers start at 1"
       return
     fi
-    if [[ $line_end -lt $line_start ]]; then
-      line_error="range end is before range start"
-      return
-    fi
+  fi
+  if [[ $line_end -lt $line_start ]]; then
+    line_error="range end is before range start"
+    return
   fi
   line_kind=entry
 }
@@ -387,42 +394,45 @@ find_bundle_pin() {
   fi
 }
 
-rev_label() {
-  if [[ $1 == "@" ]]; then
-    printf 'working copy'
-  else
-    printf '%s' "$1"
-  fi
-}
-
 checked_revs=()
 checked_rev_results=()
+checked_rev_ids=()
 rev_error=""
+rev_id=""
 
-# Confirms that a revision resolves to exactly one commit. Results are cached.
+# Confirms that a revision resolves to exactly one commit, and sets rev_id to
+# its commit ID. Results are cached.
 check_rev() {
-  local rev=$1 i result count
+  local rev=$1 i result id ids count
   for ((i = 0; i < ${#checked_revs[@]}; i++)); do
     if [[ ${checked_revs[i]} == "$rev" ]]; then
       rev_error=${checked_rev_results[i]}
+      rev_id=${checked_rev_ids[i]}
       [[ -z $rev_error ]]
       return
     fi
   done
   result=""
+  id=""
   case $backend in
     git)
-      if ! run_git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
+      if ! id=$(run_git rev-parse --verify --quiet "$rev^{commit}"); then
+        id=""
         result="unknown revision: $rev"
       fi
       ;;
     jj)
-      if ! count=$(run_jj log -r "$rev" --no-graph -T 'commit_id ++ "\n"' 2>/dev/null | awk 'END { print NR }'); then
+      if ! ids=$(run_jj log -r "$rev" --no-graph -T 'commit_id ++ "\n"' 2>/dev/null); then
         result="unknown revision: $rev"
-      elif [[ $count -eq 0 ]]; then
-        result="unknown revision: $rev"
-      elif [[ $count -gt 1 ]]; then
-        result="revision resolves to $count commits: $rev"
+      else
+        count=$(awk 'END { print NR }' <<<"$ids")
+        if [[ -z $ids ]]; then
+          result="unknown revision: $rev"
+        elif [[ $count -gt 1 ]]; then
+          result="revision resolves to $count commits: $rev"
+        else
+          id=$ids
+        fi
       fi
       ;;
     *)
@@ -431,8 +441,27 @@ check_rev() {
   esac
   checked_revs+=("$rev")
   checked_rev_results+=("$result")
+  checked_rev_ids+=("$id")
   rev_error=$result
+  rev_id=$id
   [[ -z $rev_error ]]
+}
+
+WORKING_COPY_ID=00000000
+
+rev_label=""
+
+# Sets rev_label to the short commit ID of a revision, or to the revision
+# itself if it does not resolve.
+label_rev() {
+  local rev=$1
+  if [[ $rev == "@" ]]; then
+    rev_label=$WORKING_COPY_ID
+  elif check_rev "$rev"; then
+    rev_label=${rev_id:0:${#WORKING_COPY_ID}}
+  else
+    rev_label=$rev
+  fi
 }
 
 diffed_revs=()
@@ -529,6 +558,10 @@ count_lines() {
 
 check_range() {
   local total=$1
+  if [[ $line_start -eq 0 && $total -gt 0 ]]; then
+    read_error="file is not empty ($(plural "$total" line))"
+    return 1
+  fi
   if [[ $line_end -gt $total ]]; then
     read_error="range ends at line $line_end but the file has $total lines"
     return 1
@@ -577,20 +610,26 @@ make_scratch_file() {
   trap 'rm -f -- "$scratch_file"' EXIT
 }
 
-entry_label() {
-  local label=$line_path
-  if [[ $line_start -gt 0 ]]; then
+# Prints the heading of the current entry. If the file length is known, a
+# whole-file range shows the bare path, and any other range shows the length.
+entry_heading() {
+  local rev=$1 total=$2 label=$line_path
+  label_rev "$rev"
+  if [[ -z $total || $line_start -gt 1 || $line_end -lt $total ]]; then
     label+=":$line_start"
     if [[ $line_end -ne $line_start ]]; then
       label+="-$line_end"
     fi
+    if [[ -n $total ]]; then
+      label+=" (of $(plural "$total" line))"
+    fi
   fi
-  printf '%s' "$label"
+  printf '\n### %s %s\n' "$rev_label" "$label"
 }
 
 unpack() {
-  local i number rev total start end failures=0
-  printf '# Context bundle: %s\n\nRevision: %s\n' "$bundle_name" "$(rev_label "$bundle_pin")"
+  local i number rev total failures=0
+  printf '# Context bundle: %s\n' "$bundle_name"
   for ((i = 0; i < ${#bundle_lines[@]}; i++)); do
     number=$((i + 1))
     parse_line "$number" "${bundle_lines[i]}"
@@ -611,26 +650,24 @@ unpack() {
         ;;
     esac
     rev=${line_rev:-$bundle_pin}
-    if [[ $rev == "$bundle_pin" ]]; then
-      printf '\n### %s\n' "$(entry_label)"
-    else
-      printf '\n### %s (%s)\n' "$(entry_label)" "$(rev_label "$rev")"
+    total=""
+    if read_file "$rev" "$line_path" "$scratch_file"; then
+      total=$(count_lines "$scratch_file")
+      if ! check_range "$total"; then
+        total=""
+      fi
     fi
+    entry_heading "$rev" "$total"
     if [[ -n $line_note ]]; then
       printf '\n%s\n' "$line_note"
     fi
-    if read_file "$rev" "$line_path" "$scratch_file"; then
-      total=$(count_lines "$scratch_file")
-      if check_range "$total"; then
-        start=1
-        end=$total
-        if [[ $line_start -gt 0 ]]; then
-          start=$line_start
-          end=$line_end
-        fi
-        render_slice "$scratch_file" "$start" "$end" "$(code_language "$line_path")"
-        continue
+    if [[ -n $total ]]; then
+      if [[ $line_start -eq 0 ]]; then
+        printf '\n(empty file)\n'
+      else
+        render_slice "$scratch_file" "$line_start" "$line_end" "$(code_language "$line_path")"
       fi
+      continue
     fi
     printf '\n> Error (line %d): %s\n' "$number" "$read_error"
     failures=$((failures + 1))
@@ -658,11 +695,10 @@ LONG_LINE_BYTES=1000
 
 # Prints the line count, the byte count, the number of long lines, and the
 # line number and byte length of the longest line of a slice.
-# A start of 0 selects the whole file.
 slice_size() {
   local file=$1 start=$2 end=$3
   LC_ALL=C awk -v first="$start" -v last="$end" -v limit="$LONG_LINE_BYTES" '
-    first == 0 || (NR >= first && NR <= last) {
+    NR >= first && NR <= last {
       lines++
       bytes += length($0) + 1
       if (length($0) > limit) long++
@@ -768,7 +804,7 @@ validate() {
   [[ $errors -eq 0 ]]
 }
 
-# Ranges with a start of 0 cover the whole file.
+# An empty-file range, with a start of 0, overlaps every range.
 ranges_overlap() {
   local start_a=$1 end_a=$2 start_b=$3 end_b=$4
   if [[ $start_a -eq 0 || $start_b -eq 0 ]]; then
