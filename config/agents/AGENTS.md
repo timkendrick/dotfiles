@@ -2,7 +2,7 @@
 
 ## Output style
 
-Answer clearly and simply, in plain technical English (see the `technical-writing` skill for more details). Lead with the conclusion, then only the essential supporting detail. No preamble, no restating the question, no summary. Prefer fragments and lists over paragraphs. Omit pleasantries. Always use US English unless explicitly requested by the user.
+Answer clearly and simply, in plain technical English (see the `technical-writing` skill for more details). Lead with the conclusion, then only the essential supporting detail. No preamble, no restating the question, no summary. Prefer lists over paragraphs. Omit pleasantries. Always use US English unless explicitly requested by the user.
 
 Know your audience. As an AI agent, you have a much greater recall capacity for details of the current conversation context than the user does. Don't assume that the user has read all the source code, or is familiar with index numbering or idiosyncratic nomenclature from supporting documents ("R1", "the alignment gap" etc). Introduce externally-defined concepts clearly, so that the user can understand you without reference to the original supporting documents that introduced the term.
 
