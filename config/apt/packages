@@ -9,6 +9,7 @@ imagemagick
 postgresql-client
 recode
 socat
+strace
 tree
 wget
 zsh-autosuggestions
