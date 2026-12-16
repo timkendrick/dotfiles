@@ -7,5 +7,18 @@ set -euo pipefail
 # Get the revision from the first argument, defaulting to HEAD if not provided
 REVISION="${1:-HEAD}"
 
-# Get the name of the revision
-git rev-parse --abbrev-ref "$REVISION"
+if [[ "$REVISION" == "HEAD" ]]; then
+  # If the revision is HEAD, use the builtin command to get the current branch name
+  BRANCH_NAME="$(git branch --show-current)"
+else
+  # Otherwise, get the branch name for the specified revision
+  BRANCH_NAME="$(git rev-parse --abbrev-ref "$REVISION")"
+fi
+
+# Fail if the revision does not have a name (e.g. a commit hash or detached HEAD)
+if [[ -z "$BRANCH_NAME" || "$BRANCH_NAME" == "HEAD" ]]; then
+  echo "Error: No branch name for revision '$REVISION'" >&2
+  exit 1
+fi
+
+echo "$BRANCH_NAME"
