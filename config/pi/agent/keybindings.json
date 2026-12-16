@@ -3,7 +3,6 @@
   "app.interrupt": [
     "ctrl+c"
   ],
-  "tui.editor.cursorLineEnd": [],
   "tui.editor.deleteToLineStart": [],
   "app.clear": [
     "ctrl+u"
