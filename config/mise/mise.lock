@@ -1228,6 +1228,28 @@ checksum = "sha256:9aeb8297f52d7abb2f65fcd202fe7ea69de59fd1fe9f66352ba38d5dc93e5
 url = "https://github.com/watchexec/watchexec/releases/download/v2.9.1/watchexec-2.9.1-aarch64-apple-darwin.tar.xz"
 url_api = "https://api.github.com/repos/watchexec/watchexec/releases/assets/869127227"
 
+[[tools.yazi]]
+version = "26.9.1"
+backend = "aqua:sxyazi/yazi"
+specifiers = ["latest"]
+
+[tools.yazi."platforms.linux-arm64"]
+checksum = "sha256:02807f08d6b589b65b7516a4e259d83f5995d7a23bb12b3a155141385b370b3a"
+checksum_source = "mise-versions"
+url = "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aarch64-unknown-linux-gnu.zip"
+url_api = "https://api.github.com/repos/sxyazi/yazi/releases/assets/539261402"
+
+[tools.yazi."platforms.linux-x64"]
+checksum = "sha256:a02fe91d3304294048c681f010f1100856872a4e98ecf6927328e888d40a6ad2"
+checksum_source = "mise-versions"
+url = "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-unknown-linux-gnu.zip"
+url_api = "https://api.github.com/repos/sxyazi/yazi/releases/assets/539261400"
+
+[tools.yazi."platforms.macos-arm64"]
+checksum = "sha256:3921182a21cceb0a505e5dac578e1487d48104caa5f114e9f8adf40b5a7289a9"
+url = "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-aarch64-apple-darwin.zip"
+url_api = "https://api.github.com/repos/sxyazi/yazi/releases/assets/539261410"
+
 [[tools.yq]]
 version = "4.55.1"
 backend = "aqua:mikefarah/yq"
