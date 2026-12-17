@@ -11,6 +11,7 @@ recode
 socat
 strace
 tree
+yazi
 wget
 zsh-autosuggestions
 zsh-syntax-highlighting
