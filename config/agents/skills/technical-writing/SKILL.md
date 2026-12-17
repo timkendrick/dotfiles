@@ -3,6 +3,25 @@ name: technical-writing
 description: Guidelines and best practices for writing clear and concise technical prose. Always read and follow these guidelines when adding any comments, documentation or commit messages to the codebase, and when writing planning and task management documents.
 ---
 
+## Priorities
+
+Apply these guidelines in this order:
+
+1. **Structure.** The reader understands why a section exists, and what it covers, before they read its details. See [Document structure](#document-structure).
+2. **Precision.** Every word means one thing, and the reader can tell what each sentence refers to. See "Precise wording", "Connecting facts" and "Bad habits" in [Writing style](#writing-style).
+3. **Sentence structure.** Sentences are short, direct and easy to parse. See "Sentence structure" and "Conventions" in [Writing style](#writing-style).
+
+The sentence structure rules are defaults. If a sentence rule makes the text choppier or less clear, structure and precision win. A document where every sentence follows the rules can still be hard to read, if the sentences arrive in the wrong order or skip the connections between ideas.
+
+## Write for a cold reader
+
+Write for a reader who has not seen the code, the conversation that produced the text, or any supporting documents. The reader might also not know the third-party domains that the text relies on, for example GitLab runners or Kubernetes RBAC.
+
+- Each sentence must make sense to this reader on its own terms.
+- Name the kind of each identifier (field, column, parameter, input) on first mention.
+- Introduce each third-party concept before you use it.
+- Do not rely on context from outside the document. Do not use labels or nicknames from planning discussions, for example "R1" or "the alignment gap".
+
 ## When to Comment
 
 Let the code speak for itself: don't include comments that merely describe implementation details.
@@ -13,34 +32,149 @@ Never include 'historical notes' or references to out-of-band documents or discu
 
 Consider adding a new Markdown document or section whenever a new core application-domain concept or system architecture component is introduced.
 
-Documents should present a high-level conceptual overview introducing key ideas and principles, followed by more in-depth explanations and worked examples as needed.
-
 Documents can provide pseudocode summaries of algorithms / data pipelines / etc, but should present these as high-level structured explanations. These summaries should describe behavior rather than implementation, and never expose internal implementation details that could change (function names etc).
 
 Documents can include type interfaces where necessary to illustrate key data structures. Type interfaces should be illustrative only: they do not need to be exhaustively specified and should ellide incidental details that are not important to the concept being explained.
 
-Documents should use worked examples to help explain complex concepts.
+## Document structure
 
-## Documentation writing style guidelines
+These sections cover how to plan a document, and how to order and lay out its content.
 
-Always follow these guidelines when writing code comments and technical documentation:
+### Plan before you draft
 
-- use the active voice
-- avoid phrasal verbs
-- one instruction per sentence
-- short but complete sentences (never more than ~20 words). never drop the words that connect ideas (if, because, so, sorted by) to save length.
-- use bulleted lists for sequences
-- no non-ascii characters
-- no em-dashes or other dash separators
-- no noun clusters of >3 stacked nouns
-- no unnecessary filler words: be direct
-- use simple tenses: infinitive, imperative, simple present, simple past, simple future, and past participle as adjective. do not use present perfect and other compound forms.
-- no unnecessary absolutes: say "the result is not cached" rather than "the result is never cached".
-- always use US English unless explicitly requested by the user.
+Plan a document before you write any sentences. Writing sentence by sentence without a plan produces text where each sentence is correct but the whole is hard to follow.
 
-## Preserving Connections Between Facts
+1. **Identify the reader.** Decide what the reader already knows, and what they need to do after reading. Unless you know otherwise, assume a cold reader (see [Write for a cold reader](#write-for-a-cold-reader)).
+2. **Outline the reader's journey.** List the sections in the order the reader needs them: purpose, background concepts, overview, procedures, details, reference.
+3. **List the concepts to introduce.** Note where each concept first appears, and make sure each one appears before any section that relies on it.
+4. **List the placeholder values.** Decide which example values the reader must replace with their own, and where the document introduces them.
+5. **Find the alternatives.** If the document covers several variants of one thing (for example three deploy methods), plan a general form followed by sibling sections for the variants.
 
-Short sentences help only when each one still makes sense on its own. Compressed prose that drops the links between facts is harder to read than a longer sentence.
+### Order of content
+
+#### Start with the purpose
+
+The first sentence says what the thing provides, in terms of what the reader can do with it. Do not open with how it works internally.
+
+- Bad: "This module runs a GitLab runner in a Kubernetes cluster."
+- Good: "This module lets a GitLab CI pipeline deploy an app to a Kubernetes cluster."
+
+#### Introduce concepts before details
+
+Give a high-level overview first, then background concepts, then details. Do not introduce identifiers, commands or edge cases before the reader knows what the thing is and why it matters.
+
+Introduce third-party concepts that the reader might not know, before you use them. For example, explain what a GitLab runner and a runner tag are before you tell the reader to create a runner with a tag.
+
+Leave out implementation details that the reader does not need to act. If a detail only explains why a limitation exists, state the limitation and its consequence instead.
+
+- Bad: "GitLab ignores `tags`, `protected` and `run_untagged` in the runner's `config.toml` when the runner uses an authentication token (prefix `glrt-`)."
+- Good: "The runner's tag and its protected setting are stored in GitLab, not in Terraform. The module cannot set them, so you must set them in the GitLab UI when you create the runner."
+
+#### State the purpose of every concept
+
+When you introduce a concept, input or object, say what it does for the reader and where it fits. A description of its shape alone is not enough.
+
+- Bad: "`deploy_rules` is a map. Each key is a target namespace. Each value is a list of RBAC rules."
+- Good: "Every deploy job authenticates as the job service account. The `deploy_rules` input determines the RBAC permissions of this service account, and therefore what every deploy job can do. `deploy_rules` is a map..."
+
+#### Tie concepts together with an example
+
+After you define several related concepts, show them working together in one example. Definitions alone do not show the reader how the concepts combine.
+
+For example, after defining RBAC rules, Roles and verbs, show a table of commands and whether Kubernetes allows or rejects each one, with the reason.
+
+#### Set the scene before each change of context
+
+When a section moves from concepts to concrete actions, first say what the reader is about to do, why, and where. For example, say whether a command runs on the reader's machine, in CI, or in the cluster, and what the reader needs before they run it.
+
+- Bad: "To find the resource types, list the `kind:` lines in the manifests that your deploy applies:" followed directly by a shell command.
+- Good: "A deploy job succeeds only if `deploy_rules` allows every request that the job's commands send. To choose `deploy_rules`, work out which requests the commands send. You can do this on your own machine, from a checkout of the app's repository."
+
+#### Explain why before how
+
+Before a list of steps, explain what the steps achieve and why each step is needed. A reader who knows the goal can adapt the steps to their own case.
+
+#### Give the general form before the variants
+
+If the document covers several variants of one thing, describe the general form first, then give each variant as a sibling section. Do not present one variant as the template that the others imitate.
+
+- Bad: "Step 4 shows a deploy job that uses `kubectl`. This section shows deploy jobs for the other deploy methods. Every example follows the same pattern as Step 4."
+- Good: a "General form" section that explains the parts that every deploy job shares, followed by "Example 1: a `kubectl` deploy job", "Example 2: a `kustomize` deploy job", and so on.
+
+#### Make worked examples complete
+
+A worked example must work as written, in the context that it claims. If an example says it targets one environment, include every setting that environment needs.
+
+### Headings, lists and tables
+
+#### Headings
+
+- A heading is a title that names the section's content. It is not a statement.
+  - Bad: "GitLab decides which jobs reach the runner"
+  - Good: "Runner settings in GitLab"
+- A heading says what it covers. Avoid one-word headings that could mean anything.
+  - Bad: "Reference"
+  - Good: "Terraform module reference: inputs and outputs"
+- Alternatives share a heading prefix, so the reader can see that they are alternatives.
+  - Bad: "Worked example: rules for a kubectl deploy", "Rules for a kustomize deploy", "Rules for a Helm deploy"
+  - Good: "Example 1: `deploy_rules` for a `kubectl` deploy job", "Example 2: `deploy_rules` for a `kustomize` deploy job", "Example 3: `deploy_rules` for a `helm` deploy job"
+- A step heading names a goal, not a mechanism. Put the mechanism inside the step, or in a subsection.
+  - Bad: "1. Find the kinds. 2. Look up the API group for each kind."
+  - Good: "1. Find the resources." The step then explains that you find resources by listing kinds and looking each kind up in a table.
+
+#### Lists
+
+Give every item in a list the same structure. If the items introduce concepts, use this pattern: the concept in bold, its identifier in parentheses, then the explanation.
+
+- Bad: "A namespace for the runner. The input `namespace` sets its name, for example `glab-runner-my-app`."
+- Good: "A **runner namespace** (`glab-runner-my-app`). The module's `namespace` input sets the name. The runner and its job pods run in this namespace."
+
+Use numbered lists for ordered steps, and bulleted lists for unordered items.
+
+#### Tables
+
+Use a table for pairs of a key and its meaning, for example the inputs of a module, or the flags of a command. A table is easier to scan than a list of sentences that each start with an identifier.
+
+Name a table after what it provides, and say what the table is keyed by. For example, "Resource lookup table", keyed by kind.
+
+### Placeholders
+
+A placeholder is an example value that the reader replaces with their own value, for example a branch name, a namespace or a directory path. Readers cannot tell placeholders from fixed names unless the document says which values are placeholders.
+
+- Introduce the placeholders before the section that uses them, in a table:
+
+  ```markdown
+  This section assumes the following placeholder values:
+
+  | Value | Meaning | Where you set it |
+  |---|---|---|
+  | `main` | The branch that triggers a deploy. Must be a protected branch. | `rules:` in `.gitlab-ci.yml` |
+  | `deploy-my-app` | The runner's tag. | GitLab UI, and `tags:` in `.gitlab-ci.yml` |
+  ```
+
+- If a section has only one or two placeholders, flag each one with "for example" on first use. After that, use the value without the flag.
+- If a placeholder reappears far from the table that introduced it, flag it again: "the deploy branch (`main` in the examples)".
+- Replace vague references with placeholders. "Run `terraform apply` in the root" does not say which root. "Run `terraform apply` in `environments/denali/apps/my-app/`" does.
+- Use the same placeholder values throughout the document.
+
+### Procedures
+
+- Label prerequisites: "**Prerequisite:** Maintainer role on the GitLab project."
+- Write each step as an instruction in the imperative ("Select **Create runner**"). Do not describe what the reader does ("You select **Create runner**").
+- If the document explains a constraint rather than giving an instruction, state the constraint and its consequence: "The module cannot set the tag, so you must set it in the GitLab UI."
+- Give the reason for any instruction to skip or ignore something.
+  - Bad: "You don't need to follow the instructions that GitLab shows after you create the runner."
+  - Good: "After you create the runner, GitLab explains how to install the runner on a machine by hand. The Terraform module installs the runner for you in Step 3, so you can ignore GitLab's manual installation instructions."
+- If the reader cannot easily tell whether a procedure worked, end the procedure with a check. For example, a procedure that installs a service can end by checking the service's status. Use the most direct signal first, for example the status in a web UI. Leave out the check if the result is obvious, or if a later step fails visibly when the procedure did not work.
+- Write troubleshooting steps as conditions: "If the runner does not show as online, check that the runner pod is running." Do not make diagnostic commands unconditional steps with no stated purpose.
+
+## Writing style
+
+These sections cover word choice, how sentences connect, and sentence-level conventions.
+
+### Precise wording
+
+Choose each word so that it means exactly one thing, and so that the reader can tell what it refers to.
 
 1. **Name relationships precisely.** Choose each verb for its literal meaning. If you cannot say what relationship a verb asserts, replace it. Formal verbs are fine when used in their exact sense. Do not choose a verb for its tone.
 
@@ -54,23 +188,60 @@ Short sentences help only when each one still makes sense on its own. Compressed
    | serves as | takes a role it was not designed for | "The timestamp serves as a tiebreaker" | "The config file serves as the configuration" |
    | follows | comes after in a sequence | "The header follows the magic bytes" | "`RunIndex` follows the period" (it is *sorted by* the period) |
 
-2. **No circular definitions.** Do not define a term with the term itself. Give a type, unit, range, example or source instead, or delete the definition.
+2. **Describe actions precisely.** Choose a verb that says exactly what happens. Vague verbs make the reader guess at the mechanism.
+   - Bad: "The runner starts a job pod." (Does the pod already exist?)
+   - Good: "The runner manager creates a pod to execute the job."
+   - Bad: "Every job pod runs as this service account."
+   - Good: "Kubernetes mounts this service account's token into every job pod. `kubectl` and `helm` authenticate with that token, so a job has exactly the permissions of this service account."
+   - Bad: "This module runs a GitLab runner." (Redundant, and says nothing about what the reader gets.)
+3. **Repeat the noun instead of using a pronoun.** While a document introduces several new concepts, "it" and "its" force the reader to work out the referent. Name the subject.
+   - Bad: "When it receives a job, it starts a job pod."
+   - Good: "When the runner manager receives a job, it creates a new pod to execute that job."
+4. **Use one term for one meaning.** If a word has another meaning in the same document or domain, choose a different word.
+   - "rules" can mean GitLab CI `rules:` or RBAC rules. Use the specific name, for example `deploy_rules`.
+   - "deployment" can mean a deploy, or a Kubernetes Deployment. Use "deploy job" for the first meaning.
+   - Use the standard term for a concept, and say which instance you mean. "Add the module call" does not say which module. "Add a `module` block for your app's runner" does.
+5. **Describe what a thing does for the reader.** A literal description of mechanics can be accurate and still not tell the reader what it means.
+   - Bad: "GitLab CI jobs that the runner picks up can deploy into the cluster with `kubectl` or `helm`."
+   - Good: "When you merge a change to `main`, the pipeline can apply the new version of the app to the cluster with `kubectl` or `helm`."
+6. **No circular definitions.** Do not define a term with the term itself. Give a type, unit, range, example or source instead, or delete the definition.
    - Bad: "`Period` is the period of the run."
    - Good: "`Period` is the calendar quarter that the run covers, for example `2024-Q1`."
-3. **Keep a condition and its result in one sentence.** "One idea per sentence" treats "if X, then Y" as one idea. Use if, when, because and so to link cause and effect.
-4. **Prefer positive statements.** Use at most one negative per sentence. Describe edge cases as "if X, then Y".
-5. **Avoid noun/verb ambiguity.** Many technical words work as both nouns and verbs: run, list, set, record, report, process, update. Rephrase when the reader could parse a word the wrong way.
+7. **Name the container and the actor.** Say where something is stored, and choose the subject that performs the action.
+   - Bad: "The variable has no entry."
+   - Good: "The output table contains no row for the variable."
+
+### Connecting facts
+
+Short sentences help only when each one still makes sense on its own. Compressed prose that drops the links between facts is harder to read than a longer sentence.
+
+1. **Keep a condition and its result in one sentence.** "One idea per sentence" treats "if X, then Y" as one idea. Use if, when, because and so to link cause and effect.
+2. **Prefer positive statements.** Use at most one negative per sentence. Describe edge cases as "if X, then Y".
+3. **Avoid noun/verb ambiguity.** Many technical words work as both nouns and verbs: run, list, set, record, report, process, update. Rephrase when the reader could parse a word the wrong way.
    - Bad: "Process records that fail checks are logged." (This reads as an instruction until "are logged" forces a re-read.)
    - Good: "The importer logs each process record that fails a check."
    - Keep "that" in relative clauses. Dropping it makes these traps worse: "a variable no run lists" is harder to parse than "a variable that no run lists".
-6. **Name the container and the actor.** Say where something is stored, and choose the subject that performs the action.
-   - Bad: "The variable has no entry."
-   - Good: "The output table contains no row for the variable."
-7. **Write for a cold reader.** Each sentence must make sense to a reader who has not seen the code. Name the kind of each identifier (field, column, parameter) on first mention.
 
-## Bad Habits Checklist
+### Sentence structure
 
-These seven habits cover most of what makes machine-written English hard to parse, and should therefore be avoided:
+These rules are defaults. Follow them unless they make the text less clear (see [Priorities](#priorities)).
+
+- use the active voice
+- avoid phrasal verbs
+- one instruction per sentence
+- short but complete sentences (about 20 words at most). never drop the words that connect ideas (if, because, so, sorted by) to save length.
+- no noun clusters of >3 stacked nouns
+- use simple tenses: infinitive, imperative, simple present, simple past, simple future, and past participle as adjective. do not use present perfect and other compound forms.
+
+### Conventions
+
+- no non-ascii characters
+- no em-dashes or other dash separators
+- always use US English unless explicitly requested by the user.
+
+### Bad habits
+
+These habits cover most of what makes machine-written English hard to parse, and should therefore be avoided:
 
 1. **Synonym rotation:** the same thing gets several names in one document ("the user", "the customer", "the client"). The reader cannot tell whether they are one thing or three. Fix: pick one name, use it every time.
 2. **Hedge stacking:** helper verbs and qualifiers pile up until the sentence asserts nothing ("it is important to note that this may potentially help to improve"). Fix: state the claim, or delete it.
@@ -78,8 +249,52 @@ These seven habits cover most of what makes machine-written English hard to pars
 4. **Marketing adjectives:** words that claim quality instead of showing it: seamless, robust, powerful, cutting-edge, effortless, blazing-fast. Fix: delete, or replace with the measurement that earns the claim.
 5. **Run-on sentences:** several ideas joined by semicolons or em dashes. Fix: one idea per sentence.
 6. **Soft phrasal verbs:** spin up, reach out, dive into, kick off. Fix: use the single plain verb (start, contact, read, begin).
-7. **Telegraphic compression:** sentences stripped of connecting words, so each one states a fact but the reader cannot see how the facts relate. Fix: apply the rules in "Preserving Connections Between Facts".
+7. **Telegraphic compression:** sentences stripped of connecting words, so each one states a fact but the reader cannot see how the facts relate. Fix: apply the rules in "Connecting facts".
    - Bad: "`RunIndex` follows the period, then the selection priority. `Period` is the period of the run."
    - Good: "The macro sorts runs by period, then by selection priority. The `RunIndex` field denotes a run's position in this order."
    - Bad: "A requested variable that no run lists has no entry. The macro does not report it."
    - Good: "If a requested variable does not appear in any run's `Variables` list, the macro silently omits it from the output."
+8. **Filler words:** words that add length but no meaning ("in order to", "basically", "it should be noted that"). Fix: delete them, and be direct.
+9. **Unnecessary absolutes:** "never", "always" or "all" where the claim is narrower. Fix: state only what is true. Say "the result is not cached" rather than "the result is never cached".
+
+## Review checklist
+
+Check every document against this list before you present it.
+
+**Structure**
+
+- Does the first sentence say what the thing provides, in terms of what the reader can do with it?
+- Does the document introduce each third-party concept before it uses the concept?
+- Does each section say what it covers and why, before it gives details?
+- Does each change of context say what the reader is about to do, and where?
+- Does each concept, input and object state its purpose?
+- Does an example show related concepts working together?
+- Does the document give the general form before the variants, with the variants as siblings?
+
+**Headings, lists and tables**
+
+- Is every heading a title that names its content?
+- Do alternatives share a heading prefix?
+- Does every step name a goal rather than a mechanism?
+- Do the items in each list share one structure?
+- Are key and meaning pairs in tables?
+
+**Placeholders and procedures**
+
+- Does a table or a "for example" introduce every placeholder?
+- Is a placeholder flagged again when it reappears far from its introduction?
+- Is every worked example complete for the context that it claims?
+- Are prerequisites labeled?
+- If a procedure's result is hard to see, does the procedure say how to check it?
+- Are troubleshooting steps conditional?
+
+**Writing style**
+
+- Does every verb say exactly what happens?
+- Does any "it" or "its" leave the referent unclear?
+- Does any term have two meanings in the document?
+- Does any sentence describe mechanics without saying what they mean for the reader?
+
+**Accuracy**
+
+- Did you test every command and code sample, or check it against authoritative documentation?
