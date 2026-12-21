@@ -6,6 +6,7 @@ ffmpeg
 git-absorb
 htop
 imagemagick
+mold
 postgresql-client
 recode
 socat

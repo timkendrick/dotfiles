@@ -26,6 +26,8 @@ brew "qemu"
 brew "lima-additional-guestagents"
 # Polyglot runtime manager (asdf rust clone)
 brew "mise"
+# Modern Linker
+brew "mold"
 # Create, run, and share large language models (LLMs)
 brew "ollama", restart_service: :changed
 # Package compiler and linker metadata toolkit
