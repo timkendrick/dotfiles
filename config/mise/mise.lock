@@ -212,26 +212,26 @@ url = "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-aa
 url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/900958532"
 
 [[tools.cargo-binstall]]
-version = "1.30.0"
+version = "1.31.0"
 backend = "aqua:cargo-bins/cargo-binstall"
 specifiers = ["latest"]
 
 [tools.cargo-binstall."platforms.linux-arm64"]
-checksum = "sha256:2cd9442a9e63aa054c2480c348b734c4199d99e36309224d88fcdf34a04a2d42"
-url = "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.30.0/cargo-binstall-aarch64-unknown-linux-gnu.tgz"
-url_api = "https://api.github.com/repos/cargo-bins/cargo-binstall/releases/assets/870828876"
+checksum = "sha256:bfcb4a82e38fb8275dd314c26934e67f03bae51d4c92b1011af55676d943664b"
+url = "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.31.0/cargo-binstall-aarch64-unknown-linux-gnu.tgz"
+url_api = "https://api.github.com/repos/cargo-bins/cargo-binstall/releases/assets/911788997"
 provenance = "github-attestations"
 
 [tools.cargo-binstall."platforms.linux-x64"]
-checksum = "sha256:e469056e76921e9b09201e170a84970a62f2bac91cdb6e58db722f5d478cb9fe"
-url = "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.30.0/cargo-binstall-x86_64-unknown-linux-gnu.tgz"
-url_api = "https://api.github.com/repos/cargo-bins/cargo-binstall/releases/assets/870829442"
+checksum = "sha256:1d847cf0f8ef1a8ef8fca22efd0a0978ef1f3d5e999e24b6b0f3b8570179c76a"
+url = "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.31.0/cargo-binstall-x86_64-unknown-linux-gnu.tgz"
+url_api = "https://api.github.com/repos/cargo-bins/cargo-binstall/releases/assets/911789821"
 provenance = "github-attestations"
 
 [tools.cargo-binstall."platforms.macos-arm64"]
-checksum = "sha256:8314c340c0fa8c14e86cc3f7201dbb06b6be9a6a734a40b1dbf0e2f8260594c4"
-url = "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.30.0/cargo-binstall-aarch64-apple-darwin.zip"
-url_api = "https://api.github.com/repos/cargo-bins/cargo-binstall/releases/assets/870828700"
+checksum = "sha256:9dad838c85cd01419f0d8ad91c79a420f3e3d64ddaddd9fbed4187086540e6ea"
+url = "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.31.0/cargo-binstall-aarch64-apple-darwin.zip"
+url_api = "https://api.github.com/repos/cargo-bins/cargo-binstall/releases/assets/911788717"
 provenance = "github-attestations"
 
 [[tools."cargo:convfmt"]]
@@ -403,26 +403,26 @@ url = "https://github.com/RivoLink/leaf/releases/download/1.29.4/leaf-macos-arm6
 url_api = "https://api.github.com/repos/RivoLink/leaf/releases/assets/897319229"
 
 [[tools."github:backnotprop/plannotator"]]
-version = "0.29.47"
+version = "0.29.49"
 backend = "github:backnotprop/plannotator"
 specifiers = ["latest"]
 
 [tools."github:backnotprop/plannotator"."platforms.linux-arm64"]
-checksum = "sha256:d5d0275200f1eff1f78b7c2ac9509076563a8c256db8d979a4bcbc1f6078758f"
-url = "https://github.com/backnotprop/plannotator/releases/download/v0.29.47/plannotator-linux-arm64.tar.xz"
-url_api = "https://api.github.com/repos/backnotprop/plannotator/releases/assets/905203640"
+checksum = "sha256:4c0a29c805a00e679716a874c3d2f27d5900b250c85cc63a5cfd893d867fb80b"
+url = "https://github.com/backnotprop/plannotator/releases/download/v0.29.49/plannotator-linux-arm64.tar.xz"
+url_api = "https://api.github.com/repos/backnotprop/plannotator/releases/assets/913769563"
 provenance = "github-attestations"
 
 [tools."github:backnotprop/plannotator"."platforms.linux-x64"]
-checksum = "sha256:dba3072fb814b22620b0a9535083224aa4935f3c94a09c8f2273b23aa87297f0"
-url = "https://github.com/backnotprop/plannotator/releases/download/v0.29.47/plannotator-linux-x64.tar.xz"
-url_api = "https://api.github.com/repos/backnotprop/plannotator/releases/assets/905203639"
+checksum = "sha256:2b6672def90295590ab5adf3ebf132600a6a085bcb22746883990d7ccb4660e6"
+url = "https://github.com/backnotprop/plannotator/releases/download/v0.29.49/plannotator-linux-x64.tar.xz"
+url_api = "https://api.github.com/repos/backnotprop/plannotator/releases/assets/913769570"
 provenance = "github-attestations"
 
 [tools."github:backnotprop/plannotator"."platforms.macos-arm64"]
-checksum = "sha256:4f672c0103bac2926dc7b016f2ff0ef1a4ade9a7ef7e7ddaec386753fb141576"
-url = "https://github.com/backnotprop/plannotator/releases/download/v0.29.47/plannotator-darwin-arm64.tar.xz"
-url_api = "https://api.github.com/repos/backnotprop/plannotator/releases/assets/905203655"
+checksum = "sha256:0c5423b9f427ab9914c5890eaa347846ae339395bc9c65ef1a31e3b467a2e846"
+url = "https://github.com/backnotprop/plannotator/releases/download/v0.29.49/plannotator-darwin-arm64.tar.xz"
+url_api = "https://api.github.com/repos/backnotprop/plannotator/releases/assets/913769564"
 provenance = "github-attestations"
 
 [[tools."github:docker/buildx"]]
@@ -764,25 +764,25 @@ url = "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygi
 url_api = "https://api.github.com/repos/jesseduffield/lazygit/releases/assets/870635626"
 
 [[tools.mr-boxington]]
-version = "2.4.0"
+version = "2.5.1"
 backend = "packslip:github.com/jdx/mr-boxington"
 specifiers = ["latest"]
 
 [tools.mr-boxington."platforms.linux-arm64"]
-checksum = "sha256:401330424f59896e3cd7befb63e10c01dda131eac70c9aea172be446da05a5a3"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.4.0/mbx-aarch64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:3c8bf0ceebbc380778d527afbb5cb2b98d99edad244767577ab191df7e960473"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.5.1/mbx-aarch64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-x64"]
-checksum = "sha256:82b84e9aff361d21a7285358d9bc311b8967705e335102de8b003b6d68fdef72"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.4.0/mbx-x86_64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:c5251eafab3ca19d00d87649a7948b38365a346b7531930b1b47ed9abf416f4b"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.5.1/mbx-x86_64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.macos-arm64"]
-checksum = "sha256:0e666dbad163e381c0be7e39170ed3bd8f132f284dfb064bcb0a68ecb6b975c8"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.4.0/mbx-aarch64-apple-darwin.tar.gz"
+checksum = "sha256:26b5f4472faa71fa61f31fe9757d246e66361fac634b9caeec91025d76e1a612"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.5.1/mbx-aarch64-apple-darwin.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
@@ -821,8 +821,8 @@ checksum = "sha256:a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126
 url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz"
 
 [[tools."npm:@earendil-works/pi-coding-agent"]]
-version = "1.10.0"
-aube = { path = "locks/npm-earendil-works-pi-coding-agent/1.10.0", digest = "sha256:5a1cd01e03941606574381b85c87e71c24e826d8edab1001ce3b87fb095c7732" }
+version = "1.11.0"
+aube = { path = "locks/npm-earendil-works-pi-coding-agent/1.11.0", digest = "sha256:fd5747879a77d83d98dd185053abea0f6e2fdd807ae20449e3d8b1fabf64abc0" }
 backend = "npm:@earendil-works/pi-coding-agent"
 specifiers = ["latest"]
 
@@ -879,7 +879,7 @@ backend = "pi:@juicesharp/rpiv-ask-user-question"
 specifiers = ["latest"]
 
 [[tools."pi:@narumitw/pi-caffeinate"]]
-version = "0.49.24"
+version = "0.49.25"
 backend = "pi:@narumitw/pi-caffeinate"
 specifiers = ["latest"]
 
@@ -904,7 +904,7 @@ backend = "pi:pi-compact-transcript"
 specifiers = ["latest"]
 
 [[tools."pi:pi-goal-x"]]
-version = "0.37.1"
+version = "0.39.3"
 backend = "pi:pi-goal-x"
 specifiers = ["latest"]
 
