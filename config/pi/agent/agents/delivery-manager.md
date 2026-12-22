@@ -2,7 +2,7 @@
 name: delivery-manager
 display_name: Delivery Manager
 description: Orchestrates worker and reviewer agents to autonomously deliver an implementation plan
-model: anthropic/claude-opus-5
+model: anthropic/claude-opus-5-6
 thinking: high
 tools: read, write, bash, grep, find, ls
 allowed_subagents: skilled-worker, unskilled-worker, reviewer

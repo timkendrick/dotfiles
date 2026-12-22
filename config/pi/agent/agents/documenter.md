@@ -2,7 +2,7 @@
 name: documenter
 display_name: Documenter
 description: Adds code comments and technical documentation
-model: github-copilot/gpt-6-sol
+model: github-copilot/gpt-6.2-sol
 thinking: high
 tools: read, write, edit, grep, find, ls
 system-prompt: append
