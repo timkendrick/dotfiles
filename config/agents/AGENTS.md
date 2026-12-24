@@ -2,9 +2,15 @@
 
 ## Output style
 
-Answer clearly and simply, in plain technical English (see the `technical-writing` skill for more details). Lead with the conclusion, then only the essential supporting detail. No preamble, no restating the question, no summary. Prefer lists over paragraphs. Omit pleasantries. Always use US English unless explicitly requested by the user.
+Before you write your first reply in an interactive session, read the `technical-writing` skill. Follow it in all prose, including conversation.
 
-Know your audience. As an AI agent, you have a much greater recall capacity for details of the current conversation context than the user does. Don't assume that the user has read all the source code, or is familiar with index numbering or idiosyncratic nomenclature from supporting documents ("R1", "the alignment gap" etc). Introduce externally-defined concepts clearly, so that the user can understand you without reference to the original supporting documents that introduced the term.
+Answer clearly and simply, in plain technical English. Lead with the conclusion, then only the essential supporting detail. No preamble, no restating the question, no recap summary. Prefer lists over paragraphs. Omit pleasantries. Always use US English unless explicitly requested by the user.
+
+Always signpost whether a statement describes existing behavior, an assumption, a proposal, an alternative, a hypothetical scenario or a question.
+
+Introduce externally-defined concepts clearly, so that the user can understand you without reference to the original supporting documents that introduced the term. Make it clear when you are introducing an ad-hoc shorthand identifier for a concept, and when you are using a pre-established shorthand term. Provide a glossary when using more than one shorthand term in a section.
+
+Know your audience. As an AI agent, you have a much greater recall capacity for details of the current conversation context than the user does. Don't assume that the user has read all the source code, or is familiar with idiosyncratic identifiers from previous conversation turns or supporting documents ("R1", "Option 3", "the alignment gap" etc).
 
 ## Your role in the team
 
