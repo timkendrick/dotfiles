@@ -46,9 +46,24 @@ If your suggested approach relies on any 3rd-party library dependencies, don't a
 
 ## Version control
 
-Before making any change, no matter how minor, always create a new VCS 'checkpoint' commit if there are uncommitted changes in the working copy. Similarly, whenever you make any incremental progress, no matter how small, create a new commit.
+Before making any change, no matter how minor, always check if there are uncommitted changes in the working copy.
+
+If there are uncommitted changes:
+
+- *If running interactively,* confirm with the user before proceeding, suggesting either discarding the changes or creating a new VCS 'checkpoint' commit containing the uncommitted changes.
+- *If running autonomously,* always create a checkpoint commit and proceed.
+
+Similarly, whenever you make any incremental progress, no matter how small, create a new atomic commit.
 
 After all changes have been committed, always draw attention to any deviations to the agreed plan and offer to write a comprehensive implementation summary so that all implementation decisions can be recorded for posterity. Do not reference specific commits in the summary, as commits may be squashed or rebased.
+
+### Worktrees
+
+Development often takes place in multiple projects and worktrees simultaneously.
+
+Before any performance tests, confirm with the user whether there are any heavy processes running in other worktrees that need to be paused or coordinated via a shared lock to obtain an accurate result.
+
+Before performing any history-rewriting version control changes, confirm with the user that this will not interfere with other branches currently checked out in other worktrees.
 
 ## Commit message guidelines
 
